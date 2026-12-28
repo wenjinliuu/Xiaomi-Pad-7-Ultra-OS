@@ -1,6 +1,6 @@
 # 当前任务与交接
 
-更新于 2026-12-29（北京时间）· **H0–H2 通过，H3 已建成 XNU 专用 Linux 工具链并定位 `arm64e` 首个真实编译阻塞**。VPS 本地 `main` 保留全部提交，旧研究分支均已合入并清理，按提交号追溯。未推送，未连接平板、启用 CI 或部署日志服务。
+更新于 2026-12-29（北京时间）· **M0 主机基线封板（标签 `m0-host-baseline`），三层分支与长期目录规范已落地，已清理 H0–H2 临时目录（VPS `/` 剩余 23 GB，保留 `~/jinghu-h3*`）**。后续按 [仓库规划与分支规范](docs/workflow.md) 分轨推进，不再把未过门禁的探索直接合入 `main`。本地活跃轨道：`track/kernel`（macOS 内核线）、`track/firmware`（macOS 固件线）；`track/device` 与 `track/linux` 待进入对应阶段时再建。已同步 `main`、`m0-host-baseline` 及 `track/{kernel,firmware}` 至 GitHub；未连接平板、未启用 CI 或部署日志服务。
 
 [H3 工具链实验记录](docs/runs/2026-12-29-H3-2.md)和[复测步骤](docs/host.md#h3-续--xnu-专用-linux-工具链与准备链路)记录了在隔离沙箱内构建固定版本补丁版 Clang 24、`ld64-956.6`、`libtool`、`mig`/`migcom`、`iig`、`xnu-host-cc`、`lzfse` 与全套 shim 的完整过程。两轮离线联测（`tools/h3_toolchain/run.sh check`）全部通过，产出逐字节一致的 `arm64`/`arm64e` 静态内核 Mach-O 样例；真实准备链路（`run.sh prep`）在打完 176 补丁的 `xnu-12377.121.6` 上跑通 `make installhdrs`（794 `Headers` / 1,116 `PrivateHeaders`），随后在 `jinghu` 所需的 `arm64e` 下命中首个真实编译阻塞：`build-firehose.sh` 因 `os/base.h:358` 的 4 参数 `__ptrauth(..., "authenticates-null-values")` 失败（锁定 LLVM `58c46bae` 后端已支持 `AuthenticatesNullValues`，但 Parser/Sema 仍限 1～3 参数）。同头文件切换为 `arm64` 对照即可编出 `libfirehose_kernel.a` 与 `libcc_kext.a`。另确认 `kernel.linux_env()` 与 `prepare-xnu.py libs` 仍硬编码 `arm64` / `iOS 17.0`。尚未链接完整 XNU 内核。
 
@@ -18,12 +18,15 @@
 | H1 | 默认主机检查，核对依赖、主机回放和补丁序列 | [通过，已归档](docs/runs/2026-12-29-H1.md) |
 | H2 | 验证局部交叉编译，列出真实产物、架构和未覆盖项 | [通过，已核验产物](docs/runs/2026-12-29-H2.md) |
 | H3 | 分开检查 XNU 与固件构建依赖，定位第一个实际失败目标。只有验证最终链接产物后才标记已链接 | [工具链已建成，`arm64e` 阻塞与固件缺口已定位](docs/runs/2026-12-29-H3-2.md)（[首轮](docs/runs/2026-12-29-H3.md)） |
-| D0 | 确认本机参数、受支持入口、日志保存和恢复方案，评审真机测试条件 | 尚无设备授权 |
-| L0 | 调研 Ubuntu 容器、原生 Linux 的机型与内核要求 | 独立副线，暂不改机 |
+| D0 | 核对 [D0 准入清单](docs/testing.md#d0-真机准入清单)（本机参数、真机 DTB/内存图、早期日志出口、Windows 备用机恢复路径）并确认授权 | 尚无设备授权 |
+| L0 | 调研 Ubuntu 容器、原生 Linux 的机型与内核要求 | 次要远期副线，暂不改机 |
 
 ## 下一次会话可直接复制
 
-> 阅读 AGENTS.md、STATUS.md、docs/host.md、docs/testing.md 和 H3 两轮实验记录（2026-12-29-H3.md、2026-12-29-H3-2.md）。从 VPS 本地 main 核对工作树和 HEAD，复用已建好的隔离工具链目录继续推进 H3。内核侧二选一推进：① 在隔离构建中评估最小 Clang 补丁（将 Parser 与 SemaType.cpp::HandlePtrAuthQualifier 的第 4 参数 `"authenticates-null-values"` 接到已有的 PointerAuthQualifier::AuthenticatesNullValues），验证 `arm64e` `build-firehose.sh` 并记录 `linux_env()` / `prepare-xnu.py libs` 的 `arm64e` 参数缺口后继续向下定位首个 XNU 编译/链接阻塞；或 ② 固件侧独立核对与 Mu-XringO1 `d2056215` 匹配的 Mu-Silicium 版本、SiliciumPkg 及 jinghu `[firmware]` 配置来源。保持 `example = true` 保护，只改单个变量，记录命令、退出码、首个失败目标与最小复现。更新 docs/runs/ 与 STATUS.md，收尾合入本地 main 并清理临时分支。不运行 --full，不连接平板，不启用 Actions，不改其他服务，不推送。
+> 阅读 AGENTS.md、STATUS.md、docs/workflow.md、docs/host.md、docs/testing.md 和 H3 两轮实验记录（2026-12-29-H3.md、2026-12-29-H3-2.md）。先核对工作树、分支与 `m0-host-baseline`，遵守三层分支规范（不在 `main` 直接做探索），复用 VPS 上已建好的隔离目录 `~/jinghu-h3.*` 与 `~/jinghu-h3-tools.*` 继续推进 macOS 主线 H3：
+> - **内核线**（从 `track/kernel` 拉短分支 `kernel/clang-ptrauth4`）：在 `patches/llvm/` 维护并验证最小 Clang 补丁（将 Parser 与 `SemaType.cpp::HandlePtrAuthQualifier` 的第 4 参数 `"authenticates-null-values"` 接到已有的 `PointerAuthQualifier::AuthenticatesNullValues`），验证 `arm64e` `build-firehose.sh` 并记录 `linux_env()` / `prepare-xnu.py libs` 的 `arm64e` 参数缺口后继续向下定位首个 XNU 编译/链接阻塞；验收后合回 `track/kernel` 并清理短分支；
+> - **固件线**（从 `track/firmware` 拉短分支 `firmware/mu-silicium-pin`）：独立核对与 `Mu-XringO1` `d2056215` 匹配的 `Mu-Silicium` 版本、`SiliciumPkg` 及 `jinghu` `[firmware]` 配置来源；验收后合回 `track/firmware` 并清理短分支。
+> 保持 `example = true` 保护，每次只改单个变量，记录命令、退出码、首个失败目标与最小复现。更新 `docs/runs/` 与 `STATUS.md`。整条轨道跨过对应里程碑门禁前不合入 `main`。不运行 `--full`，不连接平板，不启用 Actions，不改其他服务，未经要求不推送。
 
 ## 交接记录格式
 
