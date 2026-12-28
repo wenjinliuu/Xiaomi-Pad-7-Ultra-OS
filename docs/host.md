@@ -1,8 +1,8 @@
 # Linux 主机实验
 
-目标是在远程 Linux 上复现 Ultra 上游的 Windows 基线。[H0](runs/2026-12-29-H0.md)、[H1](runs/2026-12-29-H1.md) 和 [H2](runs/2026-12-29-H2.md) 已在 Ubuntu x86_64 通过，H3 尚未执行。无需连接平板。原始输出保存在仓库外，执行前确认磁盘、内存、网络与依赖，不在共享主机上直接安装系统软件。
+目标是在远程 Linux 上复现 Ultra 上游的 Windows 基线。[H0](runs/2026-12-29-H0.md)、[H1](runs/2026-12-29-H1.md) 和 [H2](runs/2026-12-29-H2.md) 已在 Ubuntu x86_64 通过。[H3](runs/2026-12-29-H3.md) 已定位板级阻塞，并独立链接通用 UEFI 包。无需连接平板。原始输出保存在仓库外，执行前确认磁盘、内存、网络与依赖，不在共享主机上直接安装系统软件。
 
-## H0–H2 共用准备
+## H0–H3 共用准备
 
 基线为 [UniXNU-jinghu 固定提交](https://github.com/yanghoalin/UniXNU-jinghu/tree/8fd49e15ecb4f781c9b8ce299a19310d1e54d314)。需要 Git、Python 3.11+、GCC 和 dtc（设备树编译器）。下载依赖与本机执行分开记录。先在无密钥的隔离环境审阅上游脚本。
 
@@ -42,6 +42,8 @@ jinghu_host() {
     fetch) mounts=(--ro-bind /etc/resolv.conf /etc/resolv.conf --ro-bind /etc/ssl/certs /etc/ssl/certs
                    --bind "$lab/jinghu-work" /lab/jinghu-work) ;;
     test)  mounts=(--unshare-net --ro-bind "$lab/jinghu-work" /lab/jinghu-work) ;;
+    h3) mounts=(--unshare-net --ro-bind "$lab/jinghu-work" /lab/jinghu-work
+                --ro-bind "$lab/host" /host --bind "${run:?}/build" /lab/upstream/build) ;;
     standard|cross) mounts=(--unshare-net --ro-bind "$lab/jinghu-work" /lab/jinghu-work
                       --bind "${run:?}/build" /lab/upstream/build) ;;
     *) return 2 ;;
@@ -101,7 +103,7 @@ PY
 
 若拉取失败，先区分权限、网络与固定版本缺失。若编译失败，保存首条有效报错和编译命令。Windows 路径、可执行文件名或工具差异仅作为待验证假设。保留原样基线，在独立分支尝试最小改动，使用相同输入复测。
 
-## H1、H2 源码准备
+## H1–H3 源码准备
 
 执行共用准备，无需先运行 H0。额外需要 G++。核对 `sources.json`、锁文件、下载脚本和 `check.py`。只在获取固定版本时联网。
 
@@ -189,12 +191,50 @@ for attempt in 1 2; do
 done
 ```
 
-## H3 · 后续独立任务
+## H3 · 构建依赖与独立 UEFI 包
 
-按[上游复现文档](https://github.com/yanghoalin/UniXNU-jinghu/blob/8fd49e15ecb4f781c9b8ce299a19310d1e54d314/docs/reproduce.md)逐步执行。不要让 H0 一次拉取所有依赖。
+在新目录完成共用准备和 H1–H3 源码准备即可。审阅固定版本的 UniXNU 命令入口、Linux 预检、AvailabilityVersions、EDK II BaseTools、独立包构建脚本和[本项目复测脚本](../tools/h3_host.sh)。保留示例板保护。扩展本次私有的 EDK II 稀疏检出，子模块提交由父仓库锁定。
 
-| 阶段 | 动作 | 证据 |
-| --- | --- | --- |
-| H3 | 对照锁定的 UniXNU 工具链核查编译器、ld64、mig、iig、开发文件和目标依赖。固件与内核分别记录 | 提交可复现的首个失败案例或已验证的链接结果、符号与架构。缺少有权使用的输入时仅记录缺口 |
+```bash
+cd "$lab"
+jinghu_host fetch bash -ec '
+  cd ../jinghu-work/repos/edk2
+  git sparse-checkout set --cone MdePkg BaseTools
+  git submodule update --init --checkout --depth=1 -- \
+    MdePkg/Library/MipiSysTLib/mipisyst BaseTools/Source/C/BrotliCompress/brotli
+'
+```
+
+以下为 Ubuntu 24.04 amd64 本机配方，依赖系统已有的 GCC、G++、make、gawk、zlib 开发文件和 LLVM 18 运行库。仅解包到实验目录。缺少列出的运行库时按主机版本补齐，不要改系统链接。上游安装模式会修改系统，本实验只执行 `--check`。
+
+```bash
+mkdir -p "$lab/host" "$lab/host-deb"
+(
+  cd "$lab/host-deb"
+  apt-get download m4 flex bison libclang-common-18-dev clang-18 libjsoncpp25 librhash0 \
+    cmake-data cmake libmd-dev libbsd-dev libclang-18-dev libssl-dev lld-18 libpfm4 \
+    llvm-18 llvm-18-dev mtools ninja-build tcsh unifdef uuid-dev pkgconf pkgconf-bin libpkgconf3
+  for pkg in *.deb; do dpkg-deb -x "$pkg" "$lab/host"; done
+)
+for f in libclang-18.so.18 libssl.so.3 libuuid.so.1.3.0 libmd.so.0.1.0; do
+  test -f "/usr/lib/x86_64-linux-gnu/$f"
+  ln -s "/usr/lib/x86_64-linux-gnu/$f" "host/usr/lib/x86_64-linux-gnu/$f"
+done
+ln -s /usr/bin/gcc host/usr/bin/cc
+ln -s /usr/bin/g++ host/usr/bin/c++
+ln -s /usr/bin/gawk host/usr/bin/awk
+```
+
+离线复测时保留每轮日志。脚本检查两个板级入口仍被拒绝，复现普通 LLVM 的两项限制，再构建通用包并核对六份 PE 文件和链接映射。退出 0 仅表示本组检查完成。若以后更换工具链或板级配置，应重新评估预期。
+
+```bash
+run=$(mktemp -d "$lab/h3.XXXXXXXX")
+mkdir "$run/build"
+rc=0
+jinghu_host h3 bash -s <"$project/tools/h3_host.sh" >"$run/report" 2>&1 || rc=$?
+printf '%s\n' "$rc" >"$run/exit"
+tail -n 25 "$run/report"
+test "$rc" -eq 0
+```
 
 `--full` 包含本地原厂数据核验，与完整内核构建是两回事。当前不需要获取 OTA。不得公开原始构建目录。按 [交接格式](../STATUS.md)记录结论。
