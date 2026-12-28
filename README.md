@@ -2,7 +2,7 @@
 
 小米 Pad 7 Ultra（玄戒 O1，代号 `jinghu`）的个人系统适配研究。主线是 macOS 启动与驱动，副线是 Ubuntu / Linux。仅研究这一款平板。
 
-**2026-12-29 · [H3 已定位构建阻塞](docs/runs/2026-12-29-H3.md)**　[H0 内存实验](docs/runs/2026-12-29-H0.md)、[H1 主机检查](docs/runs/2026-12-29-H1.md)和 [H2 局部交叉编译](docs/runs/2026-12-29-H2.md)已通过。Linux 主机已独立链接并复核 6 个通用 ARM64 EFI 文件。示例板保护仍开启，XNU 与 jinghu 完整固件均未链接。未做真机测试，没有可刷镜像。
+**2026-12-29 · [H3 工具链已建成并定位 `arm64e` 阻塞](docs/runs/2026-12-29-H3-2.md)**　[H0 内存实验](docs/runs/2026-12-29-H0.md)、[H1 主机检查](docs/runs/2026-12-29-H1.md)、[H2 局部交叉编译](docs/runs/2026-12-29-H2.md)和 [H3 通用 UEFI 包](docs/runs/2026-12-29-H3.md)已通过。Linux 主机已建成补丁版 Clang 24、`ld64-956.6`、`mig`、`iig` 等 XNU 专用工具链并跑通 `xnu-12377.121.6` 的 `make installhdrs`，同时定位到 `arm64e` 下 4 参数 `__ptrauth` 的首个真实编译阻塞。示例板保护仍开启，XNU 与 jinghu 完整固件均未链接。未做真机测试，没有可刷镜像。
 
 | 想了解什么 | 从哪里开始 |
 | --- | --- |

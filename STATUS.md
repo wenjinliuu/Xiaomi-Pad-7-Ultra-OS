@@ -1,8 +1,10 @@
 # 当前任务与交接
 
-更新于 2026-12-29（北京时间）· **H0–H2 通过，H3 已定位阻塞**。VPS 本地 `main` 保留 H0–H3 的全部提交，H3 实验记录为 `7444862`。记录里的 `research/*` 分支已合入并清理，按提交号追溯。未推送，未连接平板、启用 CI 或部署日志服务。
+更新于 2026-12-29（北京时间）· **H0–H2 通过，H3 已建成 XNU 专用 Linux 工具链并定位 `arm64e` 首个真实编译阻塞**。VPS 本地 `main` 保留全部提交，旧研究分支均已合入并清理，按提交号追溯。未推送，未连接平板、启用 CI 或部署日志服务。
 
-[H3 实验记录](docs/runs/2026-12-29-H3.md)和[复测步骤](docs/host.md#h3--构建依赖与独立-uefi-包)记录了两个板级命令的首个失败点。两者均因 `example=true` 在编译前退出。独立检查中，主机依赖预检通过，XNU 专用工具链尚未就绪，固件缺匹配的 Mu-Silicium 底树和 jinghu 配置。通用 UniXNUPkg 三轮构建的 6 个 ARM64 EFI 文件逐一同哈希，入口与链接映射一致。尚未链接 XNU、DarwinBoot 或完整板级固件。
+[H3 工具链实验记录](docs/runs/2026-12-29-H3-2.md)和[复测步骤](docs/host.md#h3-续--xnu-专用-linux-工具链与准备链路)记录了在隔离沙箱内构建固定版本补丁版 Clang 24、`ld64-956.6`、`libtool`、`mig`/`migcom`、`iig`、`xnu-host-cc`、`lzfse` 与全套 shim 的完整过程。两轮离线联测（`tools/h3_toolchain/run.sh check`）全部通过，产出逐字节一致的 `arm64`/`arm64e` 静态内核 Mach-O 样例；真实准备链路（`run.sh prep`）在打完 176 补丁的 `xnu-12377.121.6` 上跑通 `make installhdrs`（794 `Headers` / 1,116 `PrivateHeaders`），随后在 `jinghu` 所需的 `arm64e` 下命中首个真实编译阻塞：`build-firehose.sh` 因 `os/base.h:358` 的 4 参数 `__ptrauth(..., "authenticates-null-values")` 失败（锁定 LLVM `58c46bae` 后端已支持 `AuthenticatesNullValues`，但 Parser/Sema 仍限 1～3 参数）。同头文件切换为 `arm64` 对照即可编出 `libfirehose_kernel.a` 与 `libcc_kext.a`。另确认 `kernel.linux_env()` 与 `prepare-xnu.py libs` 仍硬编码 `arm64` / `iOS 17.0`。尚未链接完整 XNU 内核。
+
+[H3 首轮实验记录](docs/runs/2026-12-29-H3.md)和[复测步骤](docs/host.md#h3--构建依赖与独立-uefi-包)记录了两个板级命令均因 `example=true` 在编译前退出，固件侧缺匹配的 `Mu-Silicium` 底树和 `jinghu` `[firmware]` 配置；通用 UniXNUPkg 三轮构建的 6 个 ARM64 EFI 文件逐一同哈希，入口与链接映射一致。尚未链接 DarwinBoot 或完整板级固件。
 
 [H2 实验记录](docs/runs/2026-12-29-H2.md)包含四轮离线构建和独立核验，33 份产物逐一同哈希。汇顶 ARM64e 静态库已生成，独立 ARM64 EFI 诊断程序已链接。18 个上游固件对象仍有 93 个外部符号需要链接环境提供。完整固件和 XNU 均未链接。
 
@@ -15,13 +17,13 @@
 | H0 | 在隔离的 Linux 目录复现固定版本的动态内存实验。记录 10 组输入、关键反例和退出码，或最小失败案例 | [通过，8 组接受、2 组按预期拒绝](docs/runs/2026-12-29-H0.md) |
 | H1 | 默认主机检查，核对依赖、主机回放和补丁序列 | [通过，已归档](docs/runs/2026-12-29-H1.md) |
 | H2 | 验证局部交叉编译，列出真实产物、架构和未覆盖项 | [通过，已核验产物](docs/runs/2026-12-29-H2.md) |
-| H3 | 分开检查 XNU 与固件构建依赖，定位第一个实际失败目标。只有验证最终链接产物后才标记已链接 | [已定位阻塞，通用包通过](docs/runs/2026-12-29-H3.md) |
+| H3 | 分开检查 XNU 与固件构建依赖，定位第一个实际失败目标。只有验证最终链接产物后才标记已链接 | [工具链已建成，`arm64e` 阻塞与固件缺口已定位](docs/runs/2026-12-29-H3-2.md)（[首轮](docs/runs/2026-12-29-H3.md)） |
 | D0 | 确认本机参数、受支持入口、日志保存和恢复方案，评审真机测试条件 | 尚无设备授权 |
 | L0 | 调研 Ubuntu 容器、原生 Linux 的机型与内核要求 | 独立副线，暂不改机 |
 
 ## 下一次会话可直接复制
 
-> 阅读 AGENTS.md、STATUS.md、docs/host.md、docs/testing.md 和 H3 实验记录。从 VPS 本地 main 核对工作树和 HEAD，继续 H3。优先在隔离目录验证固定版本的带补丁 Clang 与 ld64，再查 MIG、IIG 和公开开发头文件。固件侧独立核对 Mu-Silicium 版本与 jinghu 专用配置来源。保留示例板保护，缺少有权使用的输入时记录缺口。分别记录命令、退出码、首个失败目标和最小复现。核验最终产物、架构和符号后才标记完整链接。更新 docs/runs/ 与 STATUS.md。不运行 --full，不连接平板，不启用 Actions，不改其他服务，不推送。
+> 阅读 AGENTS.md、STATUS.md、docs/host.md、docs/testing.md 和 H3 两轮实验记录（2026-12-29-H3.md、2026-12-29-H3-2.md）。从 VPS 本地 main 核对工作树和 HEAD，复用已建好的隔离工具链目录继续推进 H3。内核侧二选一推进：① 在隔离构建中评估最小 Clang 补丁（将 Parser 与 SemaType.cpp::HandlePtrAuthQualifier 的第 4 参数 `"authenticates-null-values"` 接到已有的 PointerAuthQualifier::AuthenticatesNullValues），验证 `arm64e` `build-firehose.sh` 并记录 `linux_env()` / `prepare-xnu.py libs` 的 `arm64e` 参数缺口后继续向下定位首个 XNU 编译/链接阻塞；或 ② 固件侧独立核对与 Mu-XringO1 `d2056215` 匹配的 Mu-Silicium 版本、SiliciumPkg 及 jinghu `[firmware]` 配置来源。保持 `example = true` 保护，只改单个变量，记录命令、退出码、首个失败目标与最小复现。更新 docs/runs/ 与 STATUS.md，收尾合入本地 main 并清理临时分支。不运行 --full，不连接平板，不启用 Actions，不改其他服务，不推送。
 
 ## 交接记录格式
 
