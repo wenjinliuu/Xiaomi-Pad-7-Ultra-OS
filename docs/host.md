@@ -1,14 +1,15 @@
 # Linux 主机实验
 
-目标是在远程 Linux 上复现 Ultra 上游的 Windows 基线。[H0](runs/2026-12-29-H0.md) 和 [H1](runs/2026-12-29-H1.md) 已在 Ubuntu x86_64 通过，H2、H3 尚未执行。无需连接平板。原始输出保存在仓库外，执行前确认磁盘、内存、网络与依赖，不在共享主机上直接安装系统软件。
+目标是在远程 Linux 上复现 Ultra 上游的 Windows 基线。[H0](runs/2026-12-29-H0.md)、[H1](runs/2026-12-29-H1.md) 和 [H2](runs/2026-12-29-H2.md) 已在 Ubuntu x86_64 通过，H3 尚未执行。无需连接平板。原始输出保存在仓库外，执行前确认磁盘、内存、网络与依赖，不在共享主机上直接安装系统软件。
 
-## H0、H1 共用准备
+## H0–H2 共用准备
 
 基线为 [UniXNU-jinghu 固定提交](https://github.com/yanghoalin/UniXNU-jinghu/tree/8fd49e15ecb4f781c9b8ce299a19310d1e54d314)。需要 Git、Python 3.11+、GCC 和 dtc（设备树编译器）。下载依赖与本机执行分开记录。先在无密钥的隔离环境审阅上游脚本。
 
 ```bash
 set -eu
 umask 077
+project=$(git rev-parse --show-toplevel)  # 从本项目工作树启动
 git --version
 python3 --version
 gcc --version
@@ -41,7 +42,7 @@ jinghu_host() {
     fetch) mounts=(--ro-bind /etc/resolv.conf /etc/resolv.conf --ro-bind /etc/ssl/certs /etc/ssl/certs
                    --bind "$lab/jinghu-work" /lab/jinghu-work) ;;
     test)  mounts=(--unshare-net --ro-bind "$lab/jinghu-work" /lab/jinghu-work) ;;
-    standard) mounts=(--unshare-net --ro-bind "$lab/jinghu-work" /lab/jinghu-work
+    standard|cross) mounts=(--unshare-net --ro-bind "$lab/jinghu-work" /lab/jinghu-work
                       --bind "${run:?}/build" /lab/upstream/build) ;;
     *) return 2 ;;
   esac
@@ -100,7 +101,7 @@ PY
 
 若拉取失败，先区分权限、网络与固定版本缺失。若编译失败，保存首条有效报错和编译命令。Windows 路径、可执行文件名或工具差异仅作为待验证假设。保留原样基线，在独立分支尝试最小改动，使用相同输入复测。
 
-## H1 · 默认主机检查
+## H1、H2 源码准备
 
 执行共用准备，无需先运行 H0。额外需要 G++。核对 `sources.json`、锁文件、下载脚本和 `check.py`。只在获取固定版本时联网。
 
@@ -110,19 +111,33 @@ mkdir -p "$lab/upstream/build"
 jinghu_host fetch python3 -X utf8 tools/sources.py
 ```
 
-审阅实际调用的 UniXNU 脚本、主机测试、C/C++ 源码与固件摘取逻辑。确认示例板限制开启，再离线执行。每次从 `run=` 开始重跑，保留之前的构建目录。即使失败也保存退出码和已有结果，缺少结果文件时检查标准错误。
+审阅实际调用的 UniXNU 脚本、主机测试、C/C++ 源码与固件摘取逻辑。确认示例板限制开启。以下函数为每次离线检查创建新目录，即使失败也保存退出码和已有结果。缺少结果文件时检查标准错误。
 
 ```bash
-run=$(mktemp -d "$lab/standard.XXXXXXXX")
-mkdir "$run/build"
-rc=0
-jinghu_host standard python3 -X utf8 check.py >"$run/stdout" 2>"$run/stderr" || rc=$?
-printf '%s\n' "$rc" >"$run/exit"
-if test -f "$run/build/results.json"; then
-  cp "$run/build/results.json" "$run/results.json"
-fi
-tail -n 15 "$run/stdout" "$run/stderr"
-test "$rc" -eq 0
+jinghu_check() {
+  local rc=0
+  local -a args=()
+  case "$1" in
+    standard) ;;
+    cross) args=(--cross) ;;
+    *) return 2 ;;
+  esac
+  run=$(mktemp -d "$lab/$1.XXXXXXXX")
+  mkdir "$run/build"
+  jinghu_host "$1" python3 -X utf8 check.py "${args[@]}" >"$run/stdout" 2>"$run/stderr" || rc=$?
+  printf '%s\n' "$rc" >"$run/exit"
+  if test -f "$run/build/results.json"; then
+    cp "$run/build/results.json" "$run/results.json"
+  fi
+  tail -n 15 "$run/stdout" "$run/stderr"
+  return "$rc"
+}
+```
+
+## H1 · 默认主机检查
+
+```bash
+jinghu_check standard
 python3 -I - "$run/results.json" <<'PY'
 import json, sys
 from pathlib import Path
@@ -141,13 +156,45 @@ PY
 sha256sum "$run/results.json"
 ```
 
-## H2–H3 · 后续独立任务
+## H2 · 局部交叉编译
+
+在新的实验目录执行共用准备和 H1、H2 源码准备。可跳过单独的 H1 默认检查，`--cross` 会重跑这些用例。先审阅上游 `check.py`、`tools/cross.py`、`tools/compiler.py` 和 `tools/firmware_objects.py`。以下命令使用 Python 3.12 的 venv 和 GNU ar。只下载交叉编译需要的四个固定版本 wheel，缺包时停止并记录。
+
+```bash
+cd "$lab"
+python3 -m venv venv
+grep -E '^(ziglang|capstone|pyelftools|lief)==' upstream/requirements-full.txt >cross.txt
+test "$(wc -l <cross.txt)" -eq 4
+venv/bin/python -I -m pip --isolated --disable-pip-version-check download \
+  --only-binary=:all: --no-deps -r cross.txt -d wheels
+sha256sum wheels/*.whl >wheels.sha256
+venv/bin/python -I -m pip --isolated install --no-index --find-links wheels \
+  --no-deps --no-compile --target jinghu-work/pkgs -r cross.txt
+jinghu_host test ../jinghu-work/pkgs/ziglang/zig version
+```
+
+确认 Zig 为 0.14.1。核对实际文件头及静态库成员，重复两次并比对报告和产物。核验脚本只读取产物，不执行 EFI 程序。
+
+```bash
+for attempt in 1 2; do
+  jinghu_check cross
+  python3 -I "$project/tools/verify_h2.py" "$run/build" >"$run/verified"
+  sha256sum "$run/results.json" "$run/verified"
+  if test "$attempt" = 1; then
+    first=$run
+  else
+    cmp "$first/results.json" "$run/results.json"
+    cmp "$first/verified" "$run/verified"
+  fi
+done
+```
+
+## H3 · 后续独立任务
 
 按[上游复现文档](https://github.com/yanghoalin/UniXNU-jinghu/blob/8fd49e15ecb4f781c9b8ce299a19310d1e54d314/docs/reproduce.md)逐步执行。不要让 H0 一次拉取所有依赖。
 
 | 阶段 | 动作 | 证据 |
 | --- | --- | --- |
-| H2 | 核实 Zig 0.14.1 的 Linux 路径后执行 `python3 -X utf8 check.py --cross` | 检查 ARM64e 对象、EFI 诊断程序及其架构。它们无法证明 XNU 整体链接成功 |
 | H3 | 对照锁定的 UniXNU 工具链核查编译器、ld64、mig、iig、开发文件和目标依赖。固件与内核分别记录 | 提交可复现的首个失败案例或已验证的链接结果、符号与架构。缺少有权使用的输入时仅记录缺口 |
 
 `--full` 包含本地原厂数据核验，与完整内核构建是两回事。当前不需要获取 OTA。不得公开原始构建目录。按 [交接格式](../STATUS.md)记录结论。
