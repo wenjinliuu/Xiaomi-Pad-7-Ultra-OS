@@ -238,3 +238,31 @@ test "$rc" -eq 0
 ```
 
 `--full` 包含本地原厂数据核验，与完整内核构建是两回事。当前不需要获取 OTA。不得公开原始构建目录。按 [交接格式](../STATUS.md)记录结论。
+
+## H3 续 · XNU 专用 Linux 工具链与准备链路
+
+基于上一节的 `H3_BASE`（已完成 H3 依赖准备和私有主机开发包解包的隔离目录），另建空白私有目录 `H3_LAB`。先审阅 [`tools/h3_toolchain/`](../tools/h3_toolchain/) 中的锁文件与脚本，仅在 `fetch` 阶段联网拉取 9 个公开仓库；随后在断网的 Bubblewrap 沙箱内将 `/opt/unixnu-linux` 绑定到 `$H3_LAB/out`，把 `xcrun`/`plutil`/`codesign` 映射到沙箱 `/usr/bin`，不修改宿主机系统目录。
+
+```bash
+H3_BASE=$lab  # 指向已完成 H3 源码与 host-deb 准备的隔离目录
+H3_LAB=$(mktemp -d "$HOME/jinghu-h3-tools.XXXXXXXX")
+export H3_BASE H3_LAB
+bash "$project/tools/h3_toolchain/run.sh" fetch
+bash "$project/tools/h3_toolchain/run.sh" tools
+bash "$project/tools/h3_toolchain/run.sh" llvm
+```
+
+说明：[`llvm.sh`](../tools/h3_toolchain/llvm.sh) 在稀疏检出 `llvm-project` 时显式包含 `libc`（规避 CMake 路径校验失败），并以 `-O0 -DNDEBUG`、`-DLLVM_USE_LINKER=lld` 和 `-DLLVM_ENABLE_ASSERTIONS=ON` 构建以适配当前 VPS 的内存与时间预算；若后续推进完整 XNU 内核编译，应改回 `-O2`/`-O3`。
+
+离线联测与真实 XNU 准备验证各跑两轮并核对摘要。`prep` 保留 `board.toml` 的 `example = true` 保护，仅向 `HOST_CC` 包装注入私有 `/host/usr/include` 与 `/host/usr/lib/x86_64-linux-gnu`（防止宿主头文件泄露到目标交叉编译），复现 `xnu-12377.121.6` 的 `make installhdrs`、预期中的 `arm64e` 4 参数 `__ptrauth` 阻塞以及 `arm64`/`arm64e` 支持库对照：
+
+```bash
+for i in 1 2; do
+  bash "$project/tools/h3_toolchain/run.sh" check >"$H3_LAB/logs/check.$i" 2>&1
+  bash "$project/tools/h3_toolchain/run.sh" prep  >"$H3_LAB/logs/prep.$i"  2>&1
+done
+grep -E '^(arm64|arm64e)\.macho ' "$H3_LAB/logs/check.1" "$H3_LAB/logs/check.2"
+grep -E '^(Patched XNU|Kernel\.framework|Confirmed arm64e|ARTIFACT )' "$H3_LAB/logs/prep.1" "$H3_LAB/logs/prep.2"
+```
+
+详见 [H3 工具链实验记录](runs/2026-12-29-H3-2.md)。

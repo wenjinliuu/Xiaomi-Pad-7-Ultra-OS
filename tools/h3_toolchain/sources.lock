@@ -1,0 +1,9 @@
+llvm-project llvm/llvm-project 58c46bae21181fb4240cf964461bea738d96d50e
+cctools-port tpoechtrager/cctools-port 26128ebf91d86e96aec01a216e5347965157954c
+swift-corelibs-libdispatch swiftlang/swift-corelibs-libdispatch 024805abec6daa9cdda569fd736b9c7686dfd735
+bootstrap_cmds apple-oss-distributions/bootstrap_cmds c71d2d72f48995baaea76148f61002e5299841de
+iig-port Nyktis/iig-port ea6d147d668ca15d490da638012243fcd705f30d
+lzfse lzfse/lzfse e634ca58b4821d9f3d560cdc6df5dec02ffc93fd
+iig-xnu apple-oss-distributions/xnu f6217f891ac0bb64f3d375211650a4c1ff8ca1ea iokit osfmk bsd libkern EXTERNAL_HEADERS
+trust-xnu apple-oss-distributions/xnu aca3beaa3dfbd42498b42c5e5ce20a938e6554e5 EXTERNAL_HEADERS/TrustCache
+Libc apple-oss-distributions/Libc 899a3b2d52d95d75e05fb286a5e64975ec3de757 include
