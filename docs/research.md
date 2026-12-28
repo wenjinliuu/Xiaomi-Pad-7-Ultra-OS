@@ -1,12 +1,12 @@
 # 研究依据与路线图
 
-2026-12-29 整理。下列进度来自上游公开说明，均待本项目独立验证。设备范围固定为小米 Pad 7 Ultra / O80 / jinghu / 玄戒 O1。个人设备的容量、HyperOS 构建、内核、引导锁和恢复条件均未核实。
+2026-12-29 整理。下表区分上游报告和本项目的 Linux 主机复现结果。设备范围固定为小米 Pad 7 Ultra / O80 / jinghu / 玄戒 O1。个人设备的容量、HyperOS 构建、内核、引导锁和恢复条件均未核实。
 
 ## 证据与复用范围
 
 | 来源 | 可借鉴的内容 | 仍需验证 |
 | --- | --- | --- |
-| [Ultra 移植评估](https://github.com/yanghoalin/UniXNU-jinghu/blob/8fd49e15ecb4f781c9b8ce299a19310d1e54d314/docs/inspection.md) · [路线图](https://github.com/yanghoalin/UniXNU-jinghu/blob/8fd49e15ecb4f781c9b8ce299a19310d1e54d314/ROADMAP.md) | 5 个组件预检、176 个补丁顺序应用、18 个公共层主机程序及汇顶解析测试 | 尚无完整 XNU 链接、系统卷或首条真机日志。上游以 12 GB 样机资料为基线 |
+| [Ultra 移植评估](https://github.com/yanghoalin/UniXNU-jinghu/blob/8fd49e15ecb4f781c9b8ce299a19310d1e54d314/docs/inspection.md) · [路线图](https://github.com/yanghoalin/UniXNU-jinghu/blob/8fd49e15ecb4f781c9b8ce299a19310d1e54d314/ROADMAP.md) | [H1 已独立复现](runs/2026-12-29-H1.md) 5 个组件预检、176 个补丁顺序应用、18 个公共层主机程序及汇顶解析测试 | 尚无完整 XNU 链接、系统卷或首条真机日志。上游以 12 GB 样机资料为基线 |
 | [UniXNU](https://github.com/UniXNU/UniXNU) · [O1 公共层](https://github.com/liang1228/UniXNU-xring-o1-common) | 构建框架、DarwinBoot、内核补丁、SoC 公共代码 | 固定依赖版本，检查各组件许可和实际平台依赖 |
 | [Mu-XringO1](https://github.com/ayyy7128/Mu-XringO1) | 项目报告 Ultra 的 UEFI、12/16 GiB 动态内存和启动菜单实机验证 | 需要核验传给 DarwinBoot 的配置、内存盘记录、卷和实际设备树 |
 | [7S Pro / violin](https://github.com/liang1228/UniXNU-violin) | 同 SoC 的 iPadOS、十核及 Mali Metal 研究。Ultra 上游比对的 GPU 固件摘要相同 | macOS 桌面仍待验证。LCD 和联咏触控不能照搬到 Ultra OLED 和汇顶触控 |
