@@ -37,14 +37,23 @@ static unsigned delay_ms;
 #include "video.inc"
 
 // Model the interrupt status, never map or access real registers.
-static UINT32 irq;
+static UINT32 irq, pending, saved_mask;
 static unsigned submits;
+static int stuck, dispatch_on_restore;
+static void (*during_poll)(void);
 static UINT32 MmioRead32(UINTN reg) {
-    return reg == DPU_INTR_OFF + 0x24 ? irq : 0;
+    if (reg == DPU_INTR_OFF) return saved_mask;
+    if (reg != DPU_INTR_OFF + 0x24) return 0;
+    if (during_poll && pending) during_poll();
+    return pending;
 }
 static void MmioWrite32(UINTN reg, UINT32 value) {
-    if (reg == DPU_SCENE0_CTL_OFF + 8 && (value & BIT0))
+    if (reg == DPU_INTR_OFF) saved_mask = value;
+    if (reg == DPU_INTR_OFF + 0x24 && !stuck) pending &= ~value;
+    if (reg == DPU_SCENE0_CTL_OFF + 8 && (value & BIT0)) {
+        pending |= irq;
         ++submits;
+    }
 }
 
 static EFI_TPL EFIAPI raise_tpl(EFI_TPL level) {
@@ -53,6 +62,10 @@ static EFI_TPL EFIAPI raise_tpl(EFI_TPL level) {
 }
 static void EFIAPI restore_tpl(EFI_TPL level) {
     assert(level == TPL_APPLICATION);
+    if (dispatch_on_restore) {
+        dispatch_on_restore = 0;
+        O1GopRefresh(NULL, NULL);
+    }
 }
 
 static EFI_GRAPHICS_OUTPUT_MODE_INFORMATION info;
@@ -158,9 +171,17 @@ static void screen(UINT32 w, UINT32 h, UINT32 pitch) {
     mDirty = mBusy = FALSE;
     mCommandMode = TRUE;
     mConsecutiveFailures = delay_ms = submits = lookups = blts = 0;
+    saved_mask = BIT13;
+    irq = pending = stuck = dispatch_on_restore = 0;
+    during_poll = NULL;
+#ifdef JINGHU_GOP_RECOVERY
+    mWriteSequence = mLastAttempt = 0;
+    mTimerFailed = FALSE;
+#endif
     fault = NORMAL;
 }
 static void release(void) {
+    assert(!mBusy && saved_mask == BIT13);
     free(mFbConfig);
     free(fb);
 }
@@ -268,12 +289,28 @@ static void stalled(void) {
     for (int i = 0; i < 3; ++i) O1GopRefresh(NULL, NULL);
     assert(mConsecutiveFailures == 4 && delay_ms == 150 && submits == 4);
     irq = FRAME_CFG | FRAME_EOF;
+#ifdef JINGHU_GOP_RECOVERY
+    // Neither an old frame, a readback nor a rejected write buys a retry.
+    Pixel pixel;
+    assert(!O1GopBlt(&gop, &pixel, EfiBltVideoToBltBuffer, 0,0,0,0,1,1,0));
+    assert(EFI_ERROR(O1GopBlt(&gop, &pixel, EfiBltVideoFill, 0,0,640,0,1,1,0)));
+    for (int i = 0; i < 16; ++i) O1GopRefresh(NULL, NULL);
+    assert(submits == 4 && mWriteSequence == mLastAttempt);
+#endif
     assert(mark(&probe, D2) == ECHO);
     check_frame(D2);
     O1GopRefresh(NULL, NULL);
+#ifdef JINGHU_GOP_RECOVERY
+    assert(!mDirty && !mConsecutiveFailures && submits == 5);
+    assert(mLastAttempt == 2 && mLastAttempt == mWriteSequence);
+    O1GopRefresh(NULL, NULL);
+    assert(submits == 6);
+    puts("Recovered on fresh D2 only, normal refresh resumed");
+#else
     assert(mDirty && mConsecutiveFailures == 4 && submits == 4);
-    release();
     puts("Reproduced: readback OK, no fifth command-mode submit after four failures");
+#endif
+    release();
 }
 
 static void recovery(void) {
@@ -294,6 +331,138 @@ static void recovery(void) {
     puts("Control: a successful fourth refresh resets the counter and allows a fifth");
 }
 
+#ifdef JINGHU_GOP_RECOVERY
+// A software observation, not a display receipt. Superseded writes cannot
+// borrow the completion of an earlier or later timer callback.
+static int completed(UINT64 ticket) {
+    return ticket && ticket == mWriteSequence && ticket == mLastAttempt &&
+           !mBusy && !mDirty && !mConsecutiveFailures && !mTimerFailed && mCommandMode;
+}
+
+static void exhausted(void) {
+    screen(640,480,640);
+    struct Probe probe = open_probe();
+    assert(mark(&probe, U1) == ECHO);
+    for (int i = 0; i < 4; ++i) O1GopRefresh(NULL, NULL);
+    assert(mark(&probe, D2) == ECHO);
+    O1GopRefresh(NULL, NULL);
+    assert(mConsecutiveFailures == 5 && delay_ms == 250 && !completed(2));
+    irq = FRAME_CFG | FRAME_EOF;
+    for (int i = 0; i < 64; ++i) {
+        assert(mark(&probe, U1) == WRITE_ERROR);
+        O1GopRefresh(NULL, NULL);
+    }
+    assert(submits == 5 && delay_ms == 250 && mWriteSequence == 2);
+    check_frame(D2);
+    release();
+    puts("Persistent timeout bounded to five attempts; later writes rejected");
+}
+
+static void replace_during_poll(void) {
+    during_poll = NULL;
+    assert(mBusy && !completed(1));
+    struct Probe probe = open_probe();
+    assert(mark(&probe, D2) == ECHO);
+    O1GopRefresh(NULL, NULL); // nested callback must not submit
+    assert(submits == 1);
+}
+
+static void attribution(void) {
+    screen(640,480,640);
+    struct Probe probe = open_probe();
+    irq = FRAME_CFG | FRAME_EOF;
+    assert(mark(&probe, U1) == ECHO && !completed(1)); // timer never dispatched
+    during_poll = replace_during_poll;
+    O1GopRefresh(NULL, NULL);
+    assert(mDirty && !completed(1) && !completed(2));
+    O1GopRefresh(NULL, NULL);
+    assert(!completed(1) && completed(2));
+    dispatch_on_restore = 1;
+    assert(mark(&probe, U1) == ECHO && completed(3) && submits == 3);
+    assert(mark(&probe, D2) == ECHO && !completed(3) && !completed(4));
+    pending = FRAME_CFG | FRAME_EOF;
+    stuck = 1;
+    O1GopRefresh(NULL, NULL);
+    assert(mConsecutiveFailures == 1 && submits == 3 && !completed(4));
+    stuck = 0;
+    irq = FRAME_CFG; // old EOF should have been cleared
+    O1GopRefresh(NULL, NULL);
+    assert(mConsecutiveFailures == 2 && !completed(4));
+    irq = FRAME_EOF; // partial flags must not combine across attempts
+    O1GopRefresh(NULL, NULL);
+    assert(mConsecutiveFailures == 3 && !completed(4));
+    irq = FRAME_CFG | FRAME_EOF;
+    O1GopRefresh(NULL, NULL);
+    assert(completed(4) && !completed(3));
+    mCommandMode = FALSE; // same stop condition as the exit callback
+    O1GopRefresh(NULL, NULL);
+    assert(!completed(4) && submits == 6);
+    release();
+    puts("Stale, missing, superseded and reentrant completions distinguished");
+}
+
+static EFI_STATUS create_status, timer_status;
+static EFI_EVENT mRefreshEvent;
+static unsigned timer_calls;
+static EFI_STATUS EFIAPI create_event(UINT32 type, EFI_TPL tpl, EFI_EVENT_NOTIFY notify,
+                                      VOID *context, EFI_EVENT *event) {
+    assert(type == (EVT_TIMER | EVT_NOTIFY_SIGNAL) && tpl == TPL_CALLBACK);
+    assert(notify == O1GopRefresh && !context);
+    if (!EFI_ERROR(create_status)) *event = &services;
+    return create_status;
+}
+static EFI_STATUS EFIAPI set_timer(EFI_EVENT event, EFI_TIMER_DELAY delay, UINT64 interval) {
+    assert(event == &services && delay == TimerPeriodic && interval == 333333);
+    ++timer_calls;
+    return timer_status;
+}
+static void timer_setup(void) {
+    services.CreateEvent = create_event;
+    services.SetTimer = set_timer;
+    for (int i = 0; i < 3; ++i) {
+        screen(640,480,640);
+        struct Probe probe = open_probe();
+        timer_calls = 0;
+        create_status = i == 0 ? EFI_OUT_OF_RESOURCES : EFI_SUCCESS;
+        timer_status = i == 1 ? EFI_DEVICE_ERROR : EFI_SUCCESS;
+#include "timer.inc"
+        assert(timer_calls == (unsigned)(i != 0));
+        assert(mark(&probe, U1) == (i == 2 ? ECHO : WRITE_ERROR));
+        irq = FRAME_CFG | FRAME_EOF;
+        O1GopRefresh(NULL, NULL);
+        assert(completed(1) == (i == 2) && submits == (unsigned)(i == 2));
+        release();
+    }
+    puts("Timer setup failure detectable; healthy timer still works");
+}
+
+static void unrelated_writes(void) {
+    screen(640,480,640);
+    struct Probe probe = open_probe();
+    mCommandMode = FALSE;
+    irq = FRAME_CFG | FRAME_EOF;
+    assert(mark(&probe, U1) == ECHO);
+    O1GopRefresh(NULL, NULL);
+    assert(!submits && !completed(1));
+    release();
+
+    screen(640,480,640);
+    probe = open_probe();
+    irq = FRAME_CFG | FRAME_EOF | FRAME_UNDERFLOW;
+    for (int i = 0; i < 5; ++i) {
+        // An active console may draw between every tick. This must not
+        // silently renew the budget, even when both success bits are set.
+        assert(mark(&probe, i % 2 ? U1 : D2) == ECHO);
+        O1GopRefresh(NULL, NULL);
+        assert(!completed(mWriteSequence));
+    }
+    assert(submits == 5 && mConsecutiveFailures == 5);
+    assert(mark(&probe, U1) == WRITE_ERROR);
+    release();
+    puts("Video mode unaffected; continuous drawing cannot reset an underflow streak");
+}
+#endif
+
 int main(void) {
     services.RaiseTPL = raise_tpl;
     services.RestoreTPL = restore_tpl;
@@ -305,5 +474,11 @@ int main(void) {
     failures();
     recovery();
     stalled();
+#ifdef JINGHU_GOP_RECOVERY
+    exhausted();
+    attribution();
+    timer_setup();
+    unrelated_writes();
+#endif
     return 0;
 }

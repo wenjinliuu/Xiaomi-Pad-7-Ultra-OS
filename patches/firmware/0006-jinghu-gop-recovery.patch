@@ -1,0 +1,121 @@
+From: Xiaomi-Pad-7-Ultra-OS (track/device, D0)
+Target-Repo: https://github.com/ayyy7128/Mu-XringO1
+Target-Commit: d2056215c99dee6fc2facd9a0a2dd2490889603b
+Applies-After: 0005-jinghu-unixnu-disable-ramoops.patch
+Reason: Four command-mode failures permanently block even a newer GOP frame.
+        Allow one bounded retry for fresh content, never reset on Blt alone.
+Verify: bash tools/device/gop.sh and isolated tools/firmware/run.sh fw2 / fw3
+Retirement: Remove when upstream handles recovery and stale frame status.
+
+diff --git a/Platforms/Xiaomi/jinghuPkg/jinghu.dsc b/Platforms/Xiaomi/jinghuPkg/jinghu.dsc
+--- a/Platforms/Xiaomi/jinghuPkg/jinghu.dsc
++++ b/Platforms/Xiaomi/jinghuPkg/jinghu.dsc
+@@ -61,5 +61,12 @@
+
+ [Components]
++!if $(UNIXNU_ENABLE) == 1
++  O1Pkg/Drivers/O1GopDxe/O1GopDxe.inf {
++    <BuildOptions>
++      *_*_*_CC_FLAGS = -DJINGHU_GOP_RECOVERY
++  }
++!else
+   O1Pkg/Drivers/O1GopDxe/O1GopDxe.inf
++!endif
+   O1Pkg/Drivers/O1PmicKeyDxe/O1PmicKeyDxe.inf
+   O1Pkg/Drivers/O1FdtDxe/O1FdtDxe.inf
+diff --git a/Silicon/Xring/O1Pkg/Drivers/O1GopDxe/O1GopDxe.c b/Silicon/Xring/O1Pkg/Drivers/O1GopDxe/O1GopDxe.c
+--- a/Silicon/Xring/O1Pkg/Drivers/O1GopDxe/O1GopDxe.c
++++ b/Silicon/Xring/O1Pkg/Drivers/O1GopDxe/O1GopDxe.c
+@@ -77,4 +77,9 @@
+ STATIC BOOLEAN                               mBusy;
+ STATIC UINT32                                mConsecutiveFailures;
++#ifdef JINGHU_GOP_RECOVERY
++STATIC UINT64  mWriteSequence;
++STATIC UINT64  mLastAttempt;
++STATIC BOOLEAN mTimerFailed;
++#endif
+ STATIC BOOLEAN                               mOrigRchSaved;
+ STATIC BOOLEAN                               mOrigMixSaved;
+@@ -100,8 +105,18 @@
+   BOOLEAN Ok;
+
++#ifdef JINGHU_GOP_RECOVERY
++  // After four failures only a newer successful GOP write earns one probe.
++  // An unsuccessful probe latches the fault even if clients keep drawing.
++  if (!mCommandMode || mBusy || mTimerFailed || (mConsecutiveFailures > 4) ||
++      ((mConsecutiveFailures == 4) && (mWriteSequence == mLastAttempt))) {
++    return;
++  }
++  mLastAttempt = mWriteSequence;
++#else
+   if (!mCommandMode || mBusy || (mConsecutiveFailures >= 4)) {
+     return;
+   }
+
++#endif
+   mBusy     = TRUE;
+   DpuBase   = (UINTN)FixedPcdGet64 (PcdO1DpuBase);
+@@ -112,4 +127,12 @@
+   SavedMask = MmioRead32 (IntrBase);
+   MmioWrite32 (IntrBase + 0x24, FRAME_MASK);
++#ifdef JINGHU_GOP_RECOVERY
++  // Reject uncleared status before arming the scene. No mask changed yet.
++  if ((MmioRead32 (IntrBase + 0x24) & FRAME_MASK) != 0) {
++    mConsecutiveFailures++;
++    mBusy = FALSE;
++    return;
++  }
++#endif
+   MmioWrite32 (IntrBase, SavedMask | FRAME_MASK);
+   MmioWrite32 (SceneBase + 4, MmioRead32 (SceneBase + 4) | BIT0);
+@@ -141,5 +164,10 @@
+   if (Ok) {
+     mConsecutiveFailures = 0;
++#ifdef JINGHU_GOP_RECOVERY
++    // A higher-TPL writer could have replaced the contents while polling.
++    mDirty = (mWriteSequence != mLastAttempt);
++#else
+     mDirty               = FALSE;
++#endif
+   } else {
+     mConsecutiveFailures++;
+@@ -242,10 +270,27 @@
+
+   Tpl    = gBS->RaiseTPL (TPL_NOTIFY);
++#ifdef JINGHU_GOP_RECOVERY
++  if (mCommandMode && (mTimerFailed || (mConsecutiveFailures > 4)) &&
++      (BltOperation != EfiBltVideoToBltBuffer)) {
++    gBS->RestoreTPL (Tpl);
++    return EFI_DEVICE_ERROR;
++  }
++#endif
+   Status = FrameBufferBlt (mFbConfig, BltBuffer, BltOperation, SourceX, SourceY, DestinationX, DestinationY, Width, Height, Delta);
++#ifdef JINGHU_GOP_RECOVERY
++  // Publish the write before RestoreTPL can dispatch a pending timer.
++  if (!RETURN_ERROR (Status) && (BltOperation != EfiBltVideoToBltBuffer)) {
++    mWriteSequence++;
++  }
++#else
+   gBS->RestoreTPL (Tpl);
++#endif
+   ArmDataSynchronizationBarrier ();
+   if (!RETURN_ERROR (Status) && (BltOperation != EfiBltVideoToBltBuffer)) {
+     mDirty = TRUE;
+   }
++#ifdef JINGHU_GOP_RECOVERY
++  gBS->RestoreTPL (Tpl);
++#endif
+   return (EFI_STATUS)Status;
+ }
+@@ -453,6 +498,9 @@
+     TimerStatus = gBS->CreateEvent (EVT_TIMER | EVT_NOTIFY_SIGNAL, TPL_CALLBACK, O1GopRefresh, NULL, &mRefreshEvent);
+     if (!EFI_ERROR (TimerStatus)) {
+-      gBS->SetTimer (mRefreshEvent, TimerPeriodic, 333333);
+-    }
++      TimerStatus = gBS->SetTimer (mRefreshEvent, TimerPeriodic, 333333);
++    }
++#ifdef JINGHU_GOP_RECOVERY
++    mTimerFailed = EFI_ERROR (TimerStatus);
++#endif
+     gBS->CreateEventEx (
+            EVT_NOTIFY_SIGNAL,
