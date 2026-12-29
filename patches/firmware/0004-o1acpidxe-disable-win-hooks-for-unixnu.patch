@@ -1,0 +1,91 @@
+From: Xiaomi-Pad-7-Ultra-OS (track/firmware, FW3)
+Target-Repo: https://github.com/ayyy7128/Mu-XringO1
+Target-Commit: d2056215c99dee6fc2facd9a0a2dd2490889603b
+Applies-After: 0001-o1acpidxe-cfb93724-nondiscoverable-api.patch, 0003-jinghu-unixnu-darwinboot-fv.patch
+Reason: Gate O1AcpiDxe Windows ExitBootServices ntoskrnl scanner and ReadyToBoot XHCI/ACPI hook behind PcdO1DisableWindowsBootHooks (TRUE under UNIXNU_ENABLE=1)
+Retirement: Drop once a dedicated board/jinghu UEFI DSC/FDF or upstream Mu-XringO1 separates Windows EBS/ACPI hooks from non-Windows boot flows
+
+diff --git a/Platforms/Xiaomi/jinghuPkg/jinghu.dsc b/Platforms/Xiaomi/jinghuPkg/jinghu.dsc
+index cf4b59d..0adb3c8 100644
+--- a/Platforms/Xiaomi/jinghuPkg/jinghu.dsc
++++ b/Platforms/Xiaomi/jinghuPkg/jinghu.dsc
+@@ -53,6 +53,9 @@
+   # Multi-boot menu handles its own 5s countdown
+   gO1PkgTokenSpaceGuid.PcdO1MenuTitle|"XIAOMI PAD 7 ULTRA - MULTI BOOT (BY AYYY)"
+   gEfiMdePkgTokenSpaceGuid.PcdPlatformBootTimeOut|0
++!if $(UNIXNU_ENABLE) == 1
++  gO1PkgTokenSpaceGuid.PcdO1DisableWindowsBootHooks|TRUE
++!endif
+ 
+ [LibraryClasses]
+   MemoryMapLib|jinghuPkg/Library/MemoryMapLib/MemoryMapLib.inf
+diff --git a/Silicon/Xring/O1Pkg/Drivers/O1AcpiDxe/O1AcpiDxe.c b/Silicon/Xring/O1Pkg/Drivers/O1AcpiDxe/O1AcpiDxe.c
+index d6e3c27..63485bc 100644
+--- a/Silicon/Xring/O1Pkg/Drivers/O1AcpiDxe/O1AcpiDxe.c
++++ b/Silicon/Xring/O1Pkg/Drivers/O1AcpiDxe/O1AcpiDxe.c
+@@ -2318,25 +2318,29 @@ O1AcpiDxeInitialize (
+   IN EFI_SYSTEM_TABLE  *SystemTable
+   )
+ {
+-  EFI_STATUS  Status;
+-
+   O1ClearPanAndSpan ();
+   gBS->CreateEvent (EVT_SIGNAL_EXIT_BOOT_SERVICES, TPL_NOTIFY, O1OnExitBootServices, NULL, &mO1EbsNotifyEvent);
+   gBS->CreateEvent (EVT_SIGNAL_EXIT_BOOT_SERVICES, TPL_CALLBACK, O1OnExitBootServices, NULL, &mO1EbsCallbackEvent);
+-  O1InstallEbsHook ();
+-
+-  O1GfxInit ();
+-  mO1Stage = 1;
+-  O1GfxStage ();
+-  O1LogInit ();
+-  O1LogStage ("[O1USB] v54g DXE enter");
+-  if (FixedPcdGetBool (PcdO1EnableUefiUsbBoot)) {
+-    mO1XhciReady = O1UsbHostInit ();
+-    if (mO1XhciReady) {
+-      O1UsbRegisterXhci ();
++  if (!FixedPcdGetBool (PcdO1DisableWindowsBootHooks)) {
++    EFI_STATUS  Status;
++
++    O1InstallEbsHook ();
++
++    O1GfxInit ();
++    mO1Stage = 1;
++    O1GfxStage ();
++    O1LogInit ();
++    O1LogStage ("[O1USB] v54g DXE enter");
++    if (FixedPcdGetBool (PcdO1EnableUefiUsbBoot)) {
++      mO1XhciReady = O1UsbHostInit ();
++      if (mO1XhciReady) {
++        O1UsbRegisterXhci ();
++      }
+     }
++    Status = EfiCreateEventReadyToBootEx (TPL_CALLBACK, O1OnReadyToBoot, NULL, &mO1ReadyToBootEvent);
++    DEBUG ((DEBUG_ERROR, "[O1Acpi] Deferred USB/ACPI to ReadyToBoot: %r\n", Status));
++  } else {
++    DEBUG ((DEBUG_ERROR, "[O1Acpi] Windows EBS/ReadyToBoot hooks disabled (PcdO1DisableWindowsBootHooks=TRUE)\n"));
+   }
+-  Status = EfiCreateEventReadyToBootEx (TPL_CALLBACK, O1OnReadyToBoot, NULL, &mO1ReadyToBootEvent);
+-  DEBUG ((DEBUG_ERROR, "[O1Acpi] Deferred USB/ACPI to ReadyToBoot: %r\n", Status));
+   return EFI_SUCCESS;
+ }
+diff --git a/Silicon/Xring/O1Pkg/Drivers/O1AcpiDxe/O1AcpiDxe.inf b/Silicon/Xring/O1Pkg/Drivers/O1AcpiDxe/O1AcpiDxe.inf
+index e340cc5..b386db0 100644
+--- a/Silicon/Xring/O1Pkg/Drivers/O1AcpiDxe/O1AcpiDxe.inf
++++ b/Silicon/Xring/O1Pkg/Drivers/O1AcpiDxe/O1AcpiDxe.inf
+@@ -38,6 +38,7 @@
+   gO1PkgTokenSpaceGuid.PcdO1UsbOtgEnGpio7Bit
+   gO1PkgTokenSpaceGuid.PcdO1DisableWdtForWindows
+   gO1PkgTokenSpaceGuid.PcdO1EnableUefiUsbBoot
++  gO1PkgTokenSpaceGuid.PcdO1DisableWindowsBootHooks
+   gArmTokenSpaceGuid.PcdSystemMemoryBase
+   gArmTokenSpaceGuid.PcdSystemMemorySize
+ 
+diff --git a/Silicon/Xring/O1Pkg/O1Pkg.dec b/Silicon/Xring/O1Pkg/O1Pkg.dec
+index c113ad0..5e5d9bd 100644
+--- a/Silicon/Xring/O1Pkg/O1Pkg.dec
++++ b/Silicon/Xring/O1Pkg/O1Pkg.dec
+@@ -32,3 +32,4 @@
+   # Optional board-gated behaviors (FALSE by default to preserve jinghu/dijun behavior)
+   gO1PkgTokenSpaceGuid.PcdO1DisableWdtForWindows|FALSE|BOOLEAN|0x0000000A
+   gO1PkgTokenSpaceGuid.PcdO1EnableUefiUsbBoot|FALSE|BOOLEAN|0x0000000B
++  gO1PkgTokenSpaceGuid.PcdO1DisableWindowsBootHooks|FALSE|BOOLEAN|0x0000000C
