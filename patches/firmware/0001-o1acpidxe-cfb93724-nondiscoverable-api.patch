@@ -1,0 +1,26 @@
+From: Xiaomi-Pad-7-Ultra-OS (track/firmware, FW1)
+Target-Repo: https://github.com/ayyy7128/Mu-XringO1
+Target-Commit: d2056215c99dee6fc2facd9a0a2dd2490889603b
+Paired-EDK2: https://github.com/microsoft/mu_basecore @ cfb93724a06ff86ff5ba971413368a7809ee42a5
+Reason: Bridge RegisterNonDiscoverableMmioDevice() API mismatch on UniXNU-pinned mu_basecore cfb93724
+Retirement: Drop once UniXNU / UniXNU-jinghu advances its pinned mu_basecore past 65ac5db1fa7906ac0a02b5e0c932c0dd652d170a (Mu-Silicium >= 42fe5637)
+
+Upstream microsoft/mu_basecore commit 65ac5db1fa7906ac0a02b5e0c932c0dd652d170a
+(2026-10-05, pulled into Project-Silicium/Mu-Silicium on 2026-10-21 in 42fe5637)
+added a leading `IN UINTN UniqueId` parameter to RegisterNonDiscoverableMmioDevice().
+UniXNU (ef97191f) and UniXNU-jinghu (8fd49e15) pin mu_basecore at cfb93724 (2026-10-02,
+three days earlier), where RegisterNonDiscoverableMmioDevice() starts with Type.
+On jinghu, O1UsbRegisterXhci() is gated behind PcdO1EnableUefiUsbBoot (default FALSE),
+so dropping the leading UniqueId argument restores compilation without changing jinghu
+runtime behavior.
+
+--- a/Silicon/Xring/O1Pkg/Drivers/O1AcpiDxe/O1AcpiDxe.c
++++ b/Silicon/Xring/O1Pkg/Drivers/O1AcpiDxe/O1AcpiDxe.c
+@@ -2299,7 +2299,6 @@ O1UsbRegisterXhci (
+   EFI_STATUS  Status;
+ 
+   Status = RegisterNonDiscoverableMmioDevice (
+-             0,
+              NonDiscoverableDeviceTypeXhci,
+              NonDiscoverableDeviceDmaTypeNonCoherent,
+              NULL,
