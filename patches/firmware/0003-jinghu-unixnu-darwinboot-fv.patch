@@ -1,0 +1,79 @@
+From: Xiaomi-Pad-7-Ultra-OS (track/firmware, FW2)
+Target-Repo: https://github.com/ayyy7128/Mu-XringO1
+Target-Commit: d2056215c99dee6fc2facd9a0a2dd2490889603b
+Paired-UniXNU: https://github.com/UniXNU/UniXNU @ ef97191f9624513d043f72de91f778d8e3f4f3d3
+Paired-DarwinBoot: https://github.com/UniXNU/DarwinBoot @ 28bf7aead2e1aa5db8433c58db5d3c9bad8bc71d
+Reason: Integrate UniXNUPkg (UniXNU, UniXNUDxe, UniXNURamDiskDxe) and DarwinBootPkg into jinghuPkg under -D UNIXNU_ENABLE=1
+Retirement: Drop once a dedicated board/jinghu UEFI DSC/FDF or upstream Mu-XringO1 integrates UniXNUPkg + DarwinBootPkg
+
+diff --git a/Platforms/Xiaomi/jinghuPkg/Include/DXE.inc b/Platforms/Xiaomi/jinghuPkg/Include/DXE.inc
+index 84da948..e598a90 100644
+--- a/Platforms/Xiaomi/jinghuPkg/Include/DXE.inc
++++ b/Platforms/Xiaomi/jinghuPkg/Include/DXE.inc
+@@ -28,6 +28,12 @@
+   INF O1Pkg/Drivers/O1PmicKeyDxe/O1PmicKeyDxe.inf
+   INF O1Pkg/Drivers/O1UfsDxe/O1UfsDxe.inf
+ 
++!if $(UNIXNU_ENABLE) == 1
++  # UniXNU RAM disk & DarwinBoot XNU loader
++  INF UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.inf
++  INF DarwinBootPkg/Driver/DarwinBoot.inf
++!endif
++
+   # Disk / FAT
+   INF MdeModulePkg/Universal/Disk/DiskIoDxe/DiskIoDxe.inf
+   INF MdeModulePkg/Universal/Disk/PartitionDxe/PartitionDxe.inf
+diff --git a/Platforms/Xiaomi/jinghuPkg/jinghu.dsc b/Platforms/Xiaomi/jinghuPkg/jinghu.dsc
+index b637d4c..cf4b59d 100644
+--- a/Platforms/Xiaomi/jinghuPkg/jinghu.dsc
++++ b/Platforms/Xiaomi/jinghuPkg/jinghu.dsc
+@@ -14,6 +14,9 @@
+   BUILD_TARGETS                  = RELEASE|DEBUG
+   SKUID_IDENTIFIER               = DEFAULT
+   FLASH_DEFINITION               = jinghuPkg/jinghu.fdf
++!ifndef UNIXNU_ENABLE
++  DEFINE UNIXNU_ENABLE           = 0
++!endif
+ 
+ !include O1Pkg/O1Pkg.dsc.inc
+ 
+@@ -56,7 +59,12 @@
+   SmBiosTableLib|jinghuPkg/Library/SmBiosTableLib/SmBiosTableLib.inf
+   RngLib|MdeModulePkg/Library/BaseRngLibTimerLib/BaseRngLibTimerLib.inf
+   RealTimeClockLib|EmbeddedPkg/Library/VirtualRealTimeClockLib/VirtualRealTimeClockLib.inf
++!if $(UNIXNU_ENABLE) == 1
++  DeviceBootManagerLib|SiliciumNullPkg/Library/PlatformBootManagerLibNull/PlatformBootManagerLibNull.inf
++  UniXNULib|UniXNUPkg/Library/UniXNULib/UniXNULib.inf
++!else
+   DeviceBootManagerLib|O1Pkg/Library/O1MultiBootMenuLib/O1MultiBootMenuLib.inf
++!endif
+   PlatformBootOptionsLib|O1Pkg/Library/O1BootOptionsLib/O1BootOptionsLib.inf
+ 
+ [Components]
+@@ -67,3 +75,9 @@
+   O1Pkg/Drivers/O1UfsDxe/O1UfsDxe.inf
+   O1Pkg/Applications/O1AndroidBoot/O1AndroidBoot.inf
+   O1Pkg/Applications/O1LinuxBoot/O1LinuxBoot.inf
++!if $(UNIXNU_ENABLE) == 1
++  UniXNUPkg/Application/UniXNU/UniXNU.inf
++  UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf
++  UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.inf
++  DarwinBootPkg/Driver/DarwinBoot.inf
++!endif
+diff --git a/Platforms/Xiaomi/jinghuPkg/jinghu.fdf b/Platforms/Xiaomi/jinghuPkg/jinghu.fdf
+index 92c3da3..9831fd8 100644
+--- a/Platforms/Xiaomi/jinghuPkg/jinghu.fdf
++++ b/Platforms/Xiaomi/jinghuPkg/jinghu.fdf
+@@ -46,6 +46,12 @@ READ_LOCK_STATUS   = TRUE
+   INF MdeModulePkg/Universal/SmbiosDxe/SmbiosDxe.inf
+   INF SiliciumPkg/Drivers/SmBiosTableDxe/SmBiosTableDxe.inf
+ 
++!if $(UNIXNU_ENABLE) == 1
++  # UniXNU boot manager & registrar
++  INF UniXNUPkg/Application/UniXNU/UniXNU.inf
++  INF UniXNUPkg/Driver/UniXNUDxe/UniXNUDxe.inf
++!endif
++
+   !include Include/Extra.inc
+ 
+ [FV.FVMAIN_COMPACT]

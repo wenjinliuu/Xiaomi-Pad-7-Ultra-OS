@@ -1,0 +1,4 @@
+Mu-Silicium Project-Silicium/Mu-Silicium 2bd316644730847a2c6d16c828b1fa773701dcf3 BootShim Resources/MuPatches Resources/Scripts Silicon/Silicium/SiliciumPkg Silicon/Silicium/SiliciumNullPkg Silicon/Silicium/OpensslPkg
+mu_plus microsoft/mu_plus b8d46c71610318e36a661819e1e3c0b8bdda413a MsCorePkg MsGraphicsPkg MsWheaPkg PcBdsPkg
+mu_oem_sample microsoft/mu_oem_sample b70b4b7bb02c43bf9db2172dfb3ed0457e2361d6 OemPkg
+mu_basecore microsoft/mu_basecore cfb93724a06ff86ff5ba971413368a7809ee42a5 BaseTools MdePkg MdeModulePkg ArmPkg ArmPlatformPkg EmbeddedPkg FatPkg UefiCpuPkg SecurityPkg CryptoPkg
