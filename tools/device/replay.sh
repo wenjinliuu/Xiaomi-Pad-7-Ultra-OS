@@ -19,6 +19,9 @@ env -i PATH=/usr/bin:/bin "$base/local/usr/bin/bwrap" \
 echo '3d10996c90b7513aca5428ccc703a9c28287948521d7065d8d88311e685ad077  /src/O1RamLogLib.c' | sha256sum -c -
 mkdir Library
 touch Base.h Library/{ArmLib,BaseLib,CacheMaintenanceLib,PcdLib,SerialPortLib}.h
-gcc -I. -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter /src/writer_host.c -o writer
+for flags in 00 01 10 11; do
+    gcc -I. -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter \
+        -DZERO_BASE="${flags:0:1}" -DZERO_SIZE="${flags:1:1}" /src/writer_host.c -o "writer-$flags"
+done
 D0_WRITER=/tmp/writer python3 -B /src/test_replay.py -v
 SH

@@ -18,6 +18,8 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+from verify_ramlog import verify_ramlog
+
 WORK = Path("/work")
 REPOS = Path("/fw-repos")
 UPSTREAM = Path("/upstream")
@@ -56,6 +58,7 @@ FW_PATCHES = (
     "0001-o1acpidxe-cfb93724-nondiscoverable-api.patch",
     "0002-silicium-sec-entry-arg-hob.patch",
     "0003-jinghu-unixnu-darwinboot-fv.patch",
+    "0005-jinghu-unixnu-disable-ramoops.patch",
 )
 
 VERIFY_MODULES = (
@@ -261,6 +264,7 @@ def build_and_verify(ws: Path, edk2: Path, jobs: int) -> None:
         raise SystemExit(f"FW2 build failed (rc={proc.returncode}):\n{tail}")
 
     out_root = ws / "Build/jinghuPkg/DEBUG_CLANGPDB"
+    verify_ramlog(ws, out_root / "AARCH64")
     fd = out_root / "FV/SILICIUM_UEFI.fd"
     fvmain = out_root / "FV/FVMAIN.Fv"
     if not fd.is_file() or fd.stat().st_size != FD_SIZE_BYTES:

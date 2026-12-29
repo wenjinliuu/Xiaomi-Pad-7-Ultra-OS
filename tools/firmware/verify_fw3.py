@@ -28,6 +28,8 @@ import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
+from verify_ramlog import verify_ramlog
+
 WORK = Path("/work")
 REPOS = Path("/fw-repos")
 UPSTREAM = Path("/upstream")
@@ -68,6 +70,7 @@ FW_PATCHES = (
     "0002-silicium-sec-entry-arg-hob.patch",
     "0003-jinghu-unixnu-darwinboot-fv.patch",
     "0004-o1acpidxe-disable-win-hooks-for-unixnu.patch",
+    "0005-jinghu-unixnu-disable-ramoops.patch",
 )
 
 UNIXNU_PATCH = "0001-bootimg-xring-o1-linux-arm64-header.patch"
@@ -275,6 +278,7 @@ def build_and_verify_uefi(ws: Path, edk2: Path, jobs: int) -> Path:
             print(f"FV_SPACE {line}")
 
     out_root = ws / "Build/jinghuPkg/DEBUG_CLANGPDB"
+    verify_ramlog(ws, out_root / "AARCH64")
     fd = out_root / "FV/SILICIUM_UEFI.fd"
     fvmain = out_root / "FV/FVMAIN.Fv"
     if not fd.is_file() or fd.stat().st_size != FD_SIZE_BYTES:
