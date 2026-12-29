@@ -33,12 +33,13 @@
 | FW1 | 固件线（`track/firmware`）：锁定 `Mu-Silicium` 底树与 `SiliciumPkg`，梳理 `jinghu` `[firmware]` 缺口，断网定位首个固件编译阻塞 | [底树已锁定（`2bd31664`），`O1AcpiDxe` 阻塞已定位并以 1 行补丁验证原版 FD 离线编链；尚未集成 `UniXNUPkg`/`DarwinBootPkg`](docs/runs/2026-12-29-FW1.md) |
 | FW2 | 固件线（`track/firmware`）：在 `jinghu` 板级 DSC/FDF 集成 `UniXNUPkg` + `DarwinBootPkg`，补齐 `Sec` `gSiliciumEntryArgHobGuid` 与整卷可复现编链 | [通过，两轮冷启动断网编出逐字节一致 4 MiB `SILICIUM_UEFI.fd` 与 15 份核心 `.efi`（含 `UniXNU`/`DarwinBoot`），已随 FW3 合入 `main`（`m2-firmware-uefi`）](docs/runs/2026-12-29-FW2.md) |
 | FW3 | 固件线（`track/firmware`）：屏蔽 `O1AcpiDxe` Windows EBS/ReadyToBoot 钩子、核查 `FVMAIN` 伸缩与适配 `bootimg.py` XRING O1 ARM64 头部离线打包 | [通过，固件线主机离线阶段全部就绪（双轮冷构建 FD/15 份 `.efi`/合成 `v0`+`v4` `boot.img` 逐字节一致），已合入 `main` 并打 `m2-firmware-uefi` 标签](docs/runs/2026-12-29-FW3.md) |
-| D0 | 核对 [D0 准入清单](docs/testing.md#d0-真机准入清单)（本机参数、真机 DTB/内存图、早期日志出口、Windows 备用机恢复路径）并确认授权 | 尚无设备授权 |
+| D0 | 核对 [D0 准入清单](docs/testing.md#d0-真机准入清单)（本机参数、真机 DTB/内存图、早期日志出口、Windows 备用机恢复路径）并确认授权 | [已启动，四项待核实](docs/runs/2026-12-29-D0.md)，尚无设备操作授权 |
 | L0 | 调研 Ubuntu 容器、原生 Linux 的机型与内核要求 | 次要远期副线，暂不改机 |
 
 ## 下一次会话可直接复制
 
 > 阅读 AGENTS.md、STATUS.md、docs/workflow.md、docs/host.md、docs/testing.md 和 M1、FW3 实验记录。先核对当前工作树、分支及里程碑标签。遵守三层分支与并行隔离规范。
+> - **当前主线 D0**：从 `main@8ba3bf8` 创建 `track/device`，首轮 `device/d0-checklist` 只核对仓库证据，未使用仓外目录。下一步按 [D0 首轮记录](docs/runs/2026-12-29-D0.md) 核对机主提供的脱敏参数、备份及备用电脑情况。未知项保留待核实，不接线、不改设备设置。
 > - **内核线下一棒**：先按 [H3 续 3](docs/host.md#h3-续-3--断网构建-jinghu-的-arm64e-xnu) 用 `verify_kernel.py` 核验仓外成品。若继续做主机实验，从 `track/kernel` 开短分支，核对原生内核与预链接所需输入及 ABI 边界。当前无专有输入，不下载 IPSW 或组装设备镜像。
 > - **固件线**（`m2-firmware-uefi` 已封板合入 `main` 并同步远端，复用只读 `~/jinghu-h3.zI19NN0C` 与独立固件目录 `~/jinghu-fw.3z9MTlzp`，随时可用 `tools/firmware/run.sh preflight` / `fw3` 离线复测）：主机离线侧已准备就绪；真机配置 `board/jinghu/` 与 `Resources/Configs/jinghu.toml` 留待在 `track/device` 通过 D0 真机准入清单后再填写。
 > 保持 `example = true` 保护，每次只改单个变量，记录命令、退出码、首个失败目标与最小复现。更新 `docs/runs/` 与 `STATUS.md`。未经明确要求不合入 `main` 或打标签。不运行 `--full`，不连接平板，不启用 Actions，不改其他服务，未经要求不推送。
