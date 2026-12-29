@@ -72,10 +72,11 @@ def run(stage, root, env, name, cmd, bootstrap=False):
         rc = subprocess.call(cmd, cwd=root, env=env, stdout=stream, stderr=subprocess.STDOUT)
     print(f"rc({name})={rc}")
     if rc:
-        text = log.read_text(errors="replace")
-        print("\n".join(text.splitlines()[-24:]))
-        if not (bootstrap and "Undefined symbols for architecture" in text
-                and "symbol(s) not found" in text):
+        # Full Clang diagnostics can exceed 100 MiB. Keep the raw log on disk.
+        tail = subprocess.check_output(["tail", "-n", "5000", log], text=True, errors="replace")
+        print("\n".join(tail.splitlines()[-24:]))
+        if not (bootstrap and "Undefined symbols for architecture arm64e" in tail
+                and "symbol(s) not found" in tail):
             raise SystemExit(rc)
 
 
@@ -89,7 +90,12 @@ def audit_objects(obj):
     for name in ("osfmk/DEVELOPMENT/startup.o", "osfmk/DEVELOPMENT/prng_random.o",
                  "iokit/DEVELOPMENT/IOPlatformExpert.cpo"):
         record = json.loads((obj / (name + ".json")).read_text().strip().rstrip(","))
-        require("-DXNU_TARGET_OS_OSX" in record["arguments"], name)
+        args = record["arguments"]
+        defines = {value for flag, value in zip(args, args[1:]) if flag == "-D"}
+        require({"XNU_TARGET_OS_OSX", "XNU_ARM64_16K_PAGES=1", "XNU_NATIVE_PAN=1"} <= defines
+                and "-fptrauth-function-pointer-type-discrimination" in args
+                and "--target=arm64e-apple-ios27.0" in args
+                and not any("/host/usr/include" in arg for arg in args), name)
     files = (obj / "link.filelist").read_text().splitlines()
     require(files, "empty link.filelist")
     for file in files:
@@ -106,7 +112,10 @@ def audit_image(image):
     require(not subprocess.check_output(["llvm-nm", "-u", image]).strip(), "undefined symbols")
     headers = subprocess.check_output(["llvm-objdump", "--macho", "--private-headers", image], text=True)
     pc = re.search(r"\bpc (0x[0-9a-fA-F]+)", headers)
-    require("LC_UNIXTHREAD" in headers and pc and int(pc[1], 16) != 0, "kernel entry")
+    symbols = subprocess.check_output(["llvm-nm", image], text=True)
+    entry = re.search(r"^([0-9a-fA-F]+) [Tt] __start$", symbols, re.M)
+    require("LC_UNIXTHREAD" in headers and pc and entry and
+            int(pc[1], 16) == int(entry[1], 16) != 0, "kernel entry vs __start")
     print("KERNEL", image.name, len(data), "pc", pc[1], "sha256", hashlib.sha256(data).hexdigest())
 
 
