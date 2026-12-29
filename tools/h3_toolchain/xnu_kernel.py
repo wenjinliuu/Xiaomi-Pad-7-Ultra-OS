@@ -142,11 +142,21 @@ def main():
     if sys.argv[1] == "kernel-stage":
         return
     base = ["bash", "scripts/build-xnu-4k-baseline.sh"]
-    run(stage, root, dict(env, XNU_BOOTSTRAP="1", XNU_BOOT_PROGRESS="0"), "bootstrap", base, True)
+    bootstrap_env = dict(env, XNU_BOOTSTRAP="1", XNU_BOOT_PROGRESS="0")
+    run(stage, root, bootstrap_env, "bootstrap", base, bootstrap=True)
     obj = root / OBJ
     audit_objects(obj)
     for name in ("libcc_kext.a", "libfirehose_kernel.a"):
         archive(root / ".cache/fakeroot/usr/local/lib/kernel" / name, env)
+    # Keep the baseline bootstrap and its 176-patch hash independent of the local fixes.
+    work = root / ".cache/xnu-work"
+    for patch in sorted(Path("/patches/xnu").glob("*.patch")):
+        print("Applying", patch.name)
+        subprocess.run(["git", "apply", patch], cwd=work, check=True)
+    run(stage, root, bootstrap_env, "bootstrap-fixed", base)
+    image = obj / "mach.development.bcm2837.unstripped"
+    bootstrap_hash = hashlib.sha256(image.read_bytes()).hexdigest()
+    print("BOOTSTRAP", image.stat().st_size, "sha256", bootstrap_hash)
     for index, (entry, output) in enumerate(ARCHIVES, 1):
         if entry.startswith("component:"):
             args = ["build-arm-driver.py", entry.split(":")[1]]
@@ -154,16 +164,12 @@ def main():
             args = entry.split()
         run(stage, root, env, f"archive-{index}", ["python3", "scripts/" + args[0], *args[1:]])
         archive(root / "build" / output, env)
-    # Keep the baseline bootstrap and its 176-patch hash independent of the local fixes.
-    work = root / ".cache/xnu-work"
-    for patch in sorted(Path("/patches/xnu").glob("*.patch")):
-        print("Applying", patch.name)
-        subprocess.run(["git", "apply", patch], cwd=work, check=True)
     link_map = stage / "link.map"
     final_env = dict(env, XNU_BOOTSTRAP="0", XNU_EXTRA_LD_ARCHIVES=f"-Wl,-map,{link_map}")
     run(stage, root, final_env, "link", base)
     audit_objects(obj)
-    audit_image(obj / "mach.development.bcm2837.unstripped", link_map)
+    require(hashlib.sha256(image.read_bytes()).hexdigest() != bootstrap_hash, "stale bootstrap kernel")
+    audit_image(image, link_map)
 
 
 if __name__ == "__main__":
