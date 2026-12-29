@@ -1,5 +1,5 @@
 #!/bin/bash
-# Isolated offline/online runner for jinghu firmware track (FW1).
+# Isolated offline/online runner for jinghu firmware track (FW1-FW3).
 # Keeps H3_BASE strictly read-only, isolates all new fetches & builds in FW_LAB,
 # and defaults compile concurrency to JOBS=2.
 set -euo pipefail
@@ -15,8 +15,8 @@ jobs=${JOBS:-2}
 
 mode=${1:-}
 case "$mode" in
-  fetch|preflight|probe|fw2) ;;
-  *) echo "usage: $0 fetch|preflight|probe|fw2" >&2; exit 2 ;;
+  fetch|preflight|probe|fw2|fw3) ;;
+  *) echo "usage: $0 fetch|preflight|probe|fw2|fw3" >&2; exit 2 ;;
 esac
 
 mkdir -p "$lab/repos" "$lab/logs"
@@ -66,7 +66,10 @@ fi
 rm -rf "$lab/work"
 mkdir -p "$lab/work"
 
-if [[ "$mode" == fw2 ]]; then
+if [[ "$mode" == fw3 ]]; then
+  script=/recipe/verify_fw3.py
+  script_args=()
+elif [[ "$mode" == fw2 ]]; then
   script=/recipe/verify_fw2.py
   script_args=()
 else
@@ -85,6 +88,7 @@ exec env -i PATH=/usr/bin:/bin timeout 900s nice -n 10 ionice -c3 "$base/local/u
   --ro-bind "$lab/repos" /fw-repos \
   --ro-bind "$here" /recipe \
   --ro-bind "$repo_root/patches/firmware" /fw-patches \
+  --ro-bind "$repo_root/patches/unixnu" /unixnu-patches \
   --bind "$lab/work" /work \
   --chdir /work \
   --setenv HOME /tmp/home --setenv PYTHONDONTWRITEBYTECODE 1 --setenv PYTHONHASHSEED 0 --setenv JOBS "$jobs" \
