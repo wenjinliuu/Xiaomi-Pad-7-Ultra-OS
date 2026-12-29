@@ -252,17 +252,17 @@ bash "$project/tools/h3_toolchain/run.sh" tools
 bash "$project/tools/h3_toolchain/run.sh" llvm
 ```
 
-说明：[`llvm.sh`](../tools/h3_toolchain/llvm.sh) 在稀疏检出 `llvm-project` 时显式包含 `libc`（规避 CMake 路径校验失败），并以 `-O0 -DNDEBUG`、`-DLLVM_USE_LINKER=lld` 和 `-DLLVM_ENABLE_ASSERTIONS=ON` 构建以适配当前 VPS 的内存与时间预算；若后续推进完整 XNU 内核编译，应改回 `-O2`/`-O3`。
+说明：[`llvm.sh`](../tools/h3_toolchain/llvm.sh) 在稀疏检出 `llvm-project` 时显式包含 `libc`（规避 CMake 路径校验失败），叠加上游 `llvm-xnu-builtin-type.patch` 与本项目最小补丁 [`patches/llvm/llvm-ptrauth-authenticates-null-values.patch`](../patches/llvm/llvm-ptrauth-authenticates-null-values.patch)，并以 `-O0 -DNDEBUG`、`-DLLVM_USE_LINKER=lld` 和 `-DLLVM_ENABLE_ASSERTIONS=ON` 构建以适配当前 VPS 的内存与时间预算；若后续推进完整 XNU 内核编译，应切回 `-O2`/`-O3` 并关闭 assertions。[`run.sh`](../tools/h3_toolchain/run.sh) 同步在沙箱 `/usr/bin` 映射 `csh -> /host/bin/tcsh` 以满足 XNU `SETUP/config/doconf` 的 `#!/bin/csh -f`。
 
-离线联测与真实 XNU 准备验证各跑两轮并核对摘要。`prep` 保留 `board.toml` 的 `example = true` 保护，仅向 `HOST_CC` 包装注入私有 `/host/usr/include` 与 `/host/usr/lib/x86_64-linux-gnu`（防止宿主头文件泄露到目标交叉编译），复现 `xnu-12377.121.6` 的 `make installhdrs`、预期中的 `arm64e` 4 参数 `__ptrauth` 阻塞以及 `arm64`/`arm64e` 支持库对照：
+离线联测与真实 XNU 准备验证各跑两轮并核对摘要。`check` 同步核验 4 参数 `__ptrauth("authenticates-null-values")` 的 `arm64e` 汇编生成与 3 组负例；`prep` 保留 `board.toml` 的 `example = true` 保护，仅向 `HOST_CC` 包装注入私有 `/host/usr/include` 与 `/host/usr/lib/x86_64-linux-gnu`（防止宿主头文件泄露到目标交叉编译），验证 `xnu-12377.121.6` 的 `make installhdrs`、`arm64e` `build-firehose.sh` 与 `arm64`/`arm64e` 支持库：
 
 ```bash
 for i in 1 2; do
   bash "$project/tools/h3_toolchain/run.sh" check >"$H3_LAB/logs/check.$i" 2>&1
   bash "$project/tools/h3_toolchain/run.sh" prep  >"$H3_LAB/logs/prep.$i"  2>&1
 done
-grep -E '^(arm64|arm64e)\.macho ' "$H3_LAB/logs/check.1" "$H3_LAB/logs/check.2"
-grep -E '^(Patched XNU|Kernel\.framework|Confirmed arm64e|ARTIFACT )' "$H3_LAB/logs/prep.1" "$H3_LAB/logs/prep.2"
+grep -E '^(arm64|arm64e)\.macho |^ptrauth4 ' "$H3_LAB/logs/check.1" "$H3_LAB/logs/check.2"
+grep -E '^(Patched XNU|Kernel\.framework|ARTIFACT )' "$H3_LAB/logs/prep.1" "$H3_LAB/logs/prep.2"
 ```
 
-详见 [H3 工具链实验记录](runs/2026-12-29-H3-2.md)。
+详见 [H3 工具链实验记录](runs/2026-12-29-H3-2.md)与 [H3 续 2 补丁验证记录](runs/2026-12-29-H3-3.md)。

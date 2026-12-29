@@ -9,6 +9,10 @@ if ! test -e llvm-project; then
   git -C llvm-project apply /core/scripts/linux/llvm-xnu-builtin-type.patch
 fi
 git -C llvm-project apply --reverse --check /core/scripts/linux/llvm-xnu-builtin-type.patch
+if ! git -C llvm-project apply --reverse --check /patches/llvm/llvm-ptrauth-authenticates-null-values.patch 2>/dev/null; then
+  git -C llvm-project apply /patches/llvm/llvm-ptrauth-authenticates-null-values.patch
+fi
+git -C llvm-project apply --reverse --check /patches/llvm/llvm-ptrauth-authenticates-null-values.patch
 cmake -G Ninja -S llvm-project/llvm -B llvm-build \
   -DLLVM_ENABLE_PROJECTS=clang -DLLVM_TARGETS_TO_BUILD=AArch64 \
   -DCMAKE_BUILD_TYPE=Release -DLLVM_ENABLE_ASSERTIONS=ON \
