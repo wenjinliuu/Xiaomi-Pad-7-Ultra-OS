@@ -23,7 +23,9 @@ ARCHIVES = [
 
 
 def configure(stage, root, env, host_wrap):
-    for patch in sorted(Path("/patches/unixnu").glob("*.patch")):
+    # The firmware track also maintains UniXNU patches in this directory.
+    for name in ("01-linux-target.patch", "02-cc-kext.patch", "03-host-cc.patch", "04-archive-jobs.patch"):
+        patch = Path("/patches/unixnu") / name
         print("Applying", patch.name)
         subprocess.run(["git", "apply", patch], cwd=root, check=True)
     for name in ("profiles", "components.toml", "feeds.toml", "patches/libpthread"):

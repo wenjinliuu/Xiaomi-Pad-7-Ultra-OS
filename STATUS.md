@@ -1,6 +1,6 @@
 # 当前任务与交接
 
-更新于 2026-12-29（北京时间）· **`track/kernel` 通过 M1 主机门禁，已在 Linux 断网沙箱完整链接并核验 jinghu 的开源 arm64e XNU。** 只合回内核轨道，未合入 `main`、未打标签、未推送。未预链接、未验证启动，没有接触真机。
+更新于 2026-12-29（北京时间）· **`track/kernel` 通过 M1 主机门禁，已在 Linux 断网沙箱完整链接并核验 jinghu 的开源 arm64e XNU。** 内核轨道已完成 [M1 合并预检](docs/runs/2026-12-29-M1.md)，提交 `9ea3bd5` 限定了内核补丁范围。未预链接、未验证启动，没有接触真机。
 
 [H3 续 3 首轮](docs/runs/2026-12-29-H3-4.md)从 `track/kernel@c62de10` 拉出 `kernel/xnu-arm64e-bootstrap`。优化版 Clang 24、`check` 与 `prep` 通过。176 补丁基线编齐链接清单的 1,086 个 arm64e 对象，ld64 首次缺 4 个符号，五份外部归档编通后另缺休眠钩子。[第二轮](docs/runs/2026-12-29-H3-4-2.md)逐项修复后，`mach.development.bcm2837.unstripped` 通过入口、架构、未定义符号和默认状态核验。复测入口 `9e6e495`，独立核验器 `9642616`。修复后无归档 bootstrap 和带归档最终链接均返回 0，成品 22,310,600 B，SHA-256 `85296cf3…`。保留只读底树 `~/jinghu-h3.zI19NN0C` 与内核独占目录 `~/jinghu-h3-tools.R33IhOty`，最终结果在其 `work/kernel-4ggk1h3m`。
 
