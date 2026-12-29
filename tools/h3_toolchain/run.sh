@@ -11,7 +11,7 @@ test "$old" != "$lab"
 core="$old/jinghu-work/repos/UniXNU"
 cd "$lab"
 mkdir -p home sources work out logs
-export HOME="$lab/home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
+export HOME="$lab/home" GIT_OPTIONAL_LOCKS=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
 check_source() {
   test "$(git -C "$1" rev-parse HEAD)" = "$2" || { echo "Unexpected revision in $1" >&2; exit 1; }
   test -z "$(git -C "$1" status --porcelain --untracked-files=no)" || { echo "Dirty input $1" >&2; exit 1; }
@@ -42,11 +42,21 @@ case "$1" in
   llvm) set -- bash /recipe/llvm.sh ;;
   tools) set -- python3 /recipe/components.py ;;
   check) set -- python3 /recipe/check.py ;;
-  prep)
+  prep|kernel|kernel-stage)
     check_source "$old/upstream" 8fd49e15ecb4f781c9b8ce299a19310d1e54d314
-    set -- python3 /recipe/xnu_prep.py
+    if [[ $1 == prep ]]; then
+      set -- python3 /recipe/xnu_prep.py
+    else
+      check_source "$core/drivers/ArmDTPlatform" 8491e9868afb0571385a875a9c1a4cb3f0dadd18
+      for name in UniXNU-xring-o1-common AvailabilityVersions libdispatch libplatform corecrypto-2023 libpthread; do
+        pin=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["commit"])' \
+          "$old/upstream/sources.json" "$name")
+        check_source "$old/jinghu-work/repos/$name" "$pin"
+      done
+      set -- python3 -u /recipe/xnu_kernel.py "$1"
+    fi
     ;;
-  *) echo "usage: $0 fetch|llvm|tools|check|prep" >&2; exit 2 ;;
+  *) echo "usage: $0 fetch|llvm|tools|check|prep|kernel-stage|kernel" >&2; exit 2 ;;
 esac
 
 # Recreate /usr/bin inside the mount namespace without changing the host.
