@@ -60,6 +60,10 @@ def verify(image):
         require(symbol_type & 0x0e, f"undefined symbol {symbol!r}")
         symbols[symbol] = addr
     require(symbols.get(b"__start") == pc, "PC differs from __start")
+    # A bootstrap image has the same CPU type and entry, but lacks these archive members.
+    for symbol in (b"__ZN13ArmDTPlatform9metaClassE", b"__ZN6ArmCpu5startEP9IOService",
+                   b"_source_pthread_bootstrap"):
+        require(symbol in symbols, f"missing final archive symbol {symbol!r}")
     require(not {b"_native_exit_trace", b"_arm64_platform_sleep_hook"}.intersection(symbols),
             "unexpected optional provider")
 
