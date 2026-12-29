@@ -1,0 +1,24 @@
+Subject: Respect JOBS in the corecrypto archive builder
+Upstream: https://github.com/UniXNU/UniXNU @ ef97191f9624513d043f72de91f778d8e3f4f3d3
+Why: Four hardcoded compiler workers exceed the shared host budget even with JOBS=3.
+Verify: bash tools/h3_toolchain/run.sh kernel (H3_BASE and H3_LAB as in docs/host.md).
+Retire when upstream supports this behavior and the same offline checks pass.
+--- a/scripts/build-corecrypto-14.py
++++ b/scripts/build-corecrypto-14.py
+@@ -8,6 +8,7 @@
+ import argparse
+ import hashlib
+ import json
++import os
+ from pathlib import Path
+ import platform
+ import subprocess
+@@ -109,7 +110,7 @@
+             'diagnostic': result.stdout[-2500:] if result.returncode else None}
+
+
+-with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
++with concurrent.futures.ThreadPoolExecutor(max_workers=int(os.environ.get('JOBS', '4'))) as executor:
+     results = list(executor.map(compile_one, sources))
+ failed = [result for result in results if result['exit_code']]
+ report = {'source_url': 'https://github.com/ONLYA/corecrypto-2023', 'source_revision': REVISION,

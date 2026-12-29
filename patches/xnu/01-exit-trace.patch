@@ -1,0 +1,19 @@
+Upstream: https://github.com/apple-oss-distributions/xnu @ ac9718fb1af618d5ce8678d0dc6e8a58f252216f
+Scope: jinghu only, after the 176-patch XNU tree 92d3fe2fd2d37f5e404d34058d090300fcba8cfd.
+Why: The static arm64e link cannot resolve the optional weak import. This profile has no BootUiTraceProbe.
+Verify: bash tools/h3_toolchain/run.sh kernel (see docs/host.md). Check the final ld64 map and undefined names.
+Retire when the selected upstream profiles supply or condition these references and the same link passes.
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1607,4 +1607,5 @@
+ exit(proc_t p, struct exit_args *uap, int *retval)
+ {
++#if defined(XNU_NATIVE_EXIT_TRACE) && XNU_NATIVE_EXIT_TRACE
+ 	/* exit-trace (BootUiTraceProbe.c, the board's): the user frames of a listed process's exit(), with the cache slide. */
+ 	extern void native_exit_trace(int pid, const char *name, int status) __attribute__((weak_import));
+@@ -1612,4 +1613,5 @@
+ 		native_exit_trace(proc_getpid(p), p->p_comm, (int)uap->rval);
+ 	}
++#endif
+ 	p->p_xhighbits = ((uint32_t)(uap->rval) & 0xFF000000) >> 24;
+ 	exit1(p, W_EXITCODE((uint32_t)uap->rval, 0), retval);

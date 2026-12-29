@@ -1,0 +1,290 @@
+# Target upstream: llvm/llvm-project @ 58c46bae21181fb4240cf964461bea738d96d50e
+# Stacking order: applies cleanly on top of UniXNU scripts/linux/llvm-xnu-builtin-type.patch
+# Root cause: xnu-12377.121.6 (arm64e) defines OS_PTRAUTH_SIGNED_PTR_AUTH_NULL using the
+#   4-argument __ptrauth(..., "authenticates-null-values") qualifier (libkern/os/base.h:358,
+#   bsd/sys/ucred.h:173). Pinned LLVM 58c46bae already models AuthenticatesNullValues in
+#   PointerAuthQualifier, CGDebugInfo, CGNonTrivialStruct, and APValue::Int constant emission,
+#   but still rejects >3 arguments in ParseDecl/SemaType, bypasses null values in
+#   CGPointerAuth::emitPointerAuthResign, and folds null pointer literals to raw 0 in
+#   ConstantLValueEmitter::tryEmitAbsolute.
+# Verification:
+#   1. tools/h3_toolchain/run.sh llvm && tools/h3_toolchain/run.sh check
+#   2. ARM64e asm inspection (unconditional pacda/autda on NULL store/load/copy/local init)
+#   3. arm64e build-firehose.sh on xnu-12377.121.6 (libfirehose_kernel.a)
+# Retirement condition: drop when pinned LLVM / UniXNU setup-toolchain.py upstreams 4-arg
+#   __ptrauth("authenticates-null-values") with matching CodeGen semantics.
+
+diff --git a/clang/include/clang/Basic/DiagnosticParseKinds.td b/clang/include/clang/Basic/DiagnosticParseKinds.td
+index 4ca2ed3..79eb812 100644
+--- a/clang/include/clang/Basic/DiagnosticParseKinds.td
++++ b/clang/include/clang/Basic/DiagnosticParseKinds.td
+@@ -1627,7 +1627,7 @@ def warn_pragma_unroll_cuda_value_in_parens : Warning<
+   InGroup<CudaCompat>;
+ 
+ def err_ptrauth_qualifier_bad_arg_count : Error<
+-  "'__ptrauth' qualifier must take between 1 and 3 arguments">;
++  "'__ptrauth' qualifier must take between 1 and 4 arguments">;
+ 
+ def warn_cuda_attr_lambda_position : Warning<
+   "nvcc does not allow '__%0__' to appear after the parameter list in lambdas">,
+diff --git a/clang/include/clang/Basic/DiagnosticSemaKinds.td b/clang/include/clang/Basic/DiagnosticSemaKinds.td
+index a7b40a7..194c97f 100644
+--- a/clang/include/clang/Basic/DiagnosticSemaKinds.td
++++ b/clang/include/clang/Basic/DiagnosticSemaKinds.td
+@@ -1105,6 +1105,8 @@ def err_ptrauth_address_discrimination_invalid : Error<
+ def err_ptrauth_extra_discriminator_invalid : Error<
+   "invalid extra discriminator flag '%0'; '__ptrauth' requires a value between "
+   "'0' and '%1'">;
++def err_ptrauth_qualifier_invalid_option : Error<
++  "invalid '__ptrauth' qualifier option '%0'">;
+ 
+ /// main()
+ // static main() is not an error in C, just in C++.
+diff --git a/clang/lib/Parse/ParseDecl.cpp b/clang/lib/Parse/ParseDecl.cpp
+index 1d3789a..0eed50d 100644
+--- a/clang/lib/Parse/ParseDecl.cpp
++++ b/clang/lib/Parse/ParseDecl.cpp
+@@ -3200,7 +3200,7 @@ void Parser::ParsePtrauthQualifier(ParsedAttributes &Attrs) {
+   T.consumeClose();
+   SourceLocation EndLoc = T.getCloseLocation();
+ 
+-  if (ArgExprs.empty() || ArgExprs.size() > 3) {
++  if (ArgExprs.empty() || ArgExprs.size() > 4) {
+     Diag(KwLoc, diag::err_ptrauth_qualifier_bad_arg_count);
+     return;
+   }
+diff --git a/clang/lib/Sema/SemaType.cpp b/clang/lib/Sema/SemaType.cpp
+index 9de4f12..b0812b0 100644
+--- a/clang/lib/Sema/SemaType.cpp
++++ b/clang/lib/Sema/SemaType.cpp
+@@ -8659,13 +8659,15 @@ static void HandleNeonVectorTypeAttr(QualType &CurType, const ParsedAttr &Attr,
+ static void HandlePtrAuthQualifier(ASTContext &Ctx, QualType &T,
+                                    const ParsedAttr &Attr, Sema &S) {
+ 
+-  assert((Attr.getNumArgs() > 0 && Attr.getNumArgs() <= 3) &&
+-         "__ptrauth qualifier takes between 1 and 3 arguments");
++  assert((Attr.getNumArgs() > 0 && Attr.getNumArgs() <= 4) &&
++         "__ptrauth qualifier takes between 1 and 4 arguments");
+   Expr *KeyArg = Attr.getArgAsExpr(0);
+   Expr *IsAddressDiscriminatedArg =
+       Attr.getNumArgs() >= 2 ? Attr.getArgAsExpr(1) : nullptr;
+   Expr *ExtraDiscriminatorArg =
+       Attr.getNumArgs() >= 3 ? Attr.getArgAsExpr(2) : nullptr;
++  Expr *OptionArg =
++      Attr.getNumArgs() >= 4 ? Attr.getArgAsExpr(3) : nullptr;
+ 
+   unsigned Key;
+   if (S.checkConstantPointerAuthKey(KeyArg, Key)) {
+@@ -8705,12 +8707,32 @@ static void HandlePtrAuthQualifier(ASTContext &Ctx, QualType &T,
+     return;
+   }
+ 
++  bool AuthenticatesNullValues = false;
++  if (OptionArg) {
++    const auto *SL = dyn_cast<StringLiteral>(OptionArg->IgnoreParenImpCasts());
++    if (!SL || !SL->isOrdinary()) {
++      S.Diag(OptionArg->getBeginLoc(), diag::err_ptrauth_string_not_literal)
++          << 1 << OptionArg->getSourceRange();
++      Attr.setInvalid();
++      return;
++    }
++    StringRef Opt = SL->getString();
++    if (Opt == "authenticates-null-values") {
++      AuthenticatesNullValues = true;
++    } else {
++      S.Diag(OptionArg->getBeginLoc(), diag::err_ptrauth_qualifier_invalid_option)
++          << Opt << OptionArg->getSourceRange();
++      Attr.setInvalid();
++      return;
++    }
++  }
++
+   assert((!IsAddressDiscriminatedArg || IsAddressDiscriminated <= 1) &&
+          "address discriminator arg should be either 0 or 1");
+   PointerAuthQualifier Qual = PointerAuthQualifier::Create(
+       Key, IsAddressDiscriminated, ExtraDiscriminator,
+       PointerAuthenticationMode::SignAndAuth, /*IsIsaPointer=*/false,
+-      /*AuthenticatesNullValues=*/false);
++      AuthenticatesNullValues);
+   T = S.Context.getPointerAuthType(T, Qual);
+ }
+ 
+diff --git a/clang/lib/AST/TypePrinter.cpp b/clang/lib/AST/TypePrinter.cpp
+index 80d6343..f0aded1 100644
+--- a/clang/lib/AST/TypePrinter.cpp
++++ b/clang/lib/AST/TypePrinter.cpp
+@@ -2677,7 +2677,10 @@ void PointerAuthQualifier::print(raw_ostream &OS,
+   OS << "__ptrauth(";
+   OS << getKey();
+   OS << "," << unsigned(isAddressDiscriminated()) << ","
+-     << getExtraDiscriminator() << ")";
++     << getExtraDiscriminator();
++  if (authenticatesNullValues())
++    OS << ",\"authenticates-null-values\"";
++  OS << ")";
+ }
+ 
+ std::string Qualifiers::getAsString() const {
+diff --git a/clang/lib/CodeGen/CGExprConstant.cpp b/clang/lib/CodeGen/CGExprConstant.cpp
+index 48e8091..2994b26 100644
+--- a/clang/lib/CodeGen/CGExprConstant.cpp
++++ b/clang/lib/CodeGen/CGExprConstant.cpp
+@@ -2259,6 +2259,9 @@ ConstantLValueEmitter::tryEmitAbsolute(llvm::Type *destTy) {
+   // If we're producing a pointer, this is easy.
+   auto destPtrTy = cast<llvm::PointerType>(destTy);
+   if (Value.isNullPointer()) {
++    if (PointerAuthQualifier PointerAuth = DestType.getPointerAuth();
++        PointerAuth && PointerAuth.authenticatesNullValues())
++      return nullptr;
+     // FIXME: integer offsets from non-zero null pointers.
+     return CGM.getNullPointer(destPtrTy, DestType);
+   }
+diff --git a/clang/lib/CodeGen/CGPointerAuth.cpp b/clang/lib/CodeGen/CGPointerAuth.cpp
+index 438d08b..5fd18fd 100644
+--- a/clang/lib/CodeGen/CGPointerAuth.cpp
++++ b/clang/lib/CodeGen/CGPointerAuth.cpp
+@@ -363,15 +363,12 @@ llvm::Value *CodeGenFunction::emitPointerAuthResign(
+     return Value;
+ 
+   llvm::Value *Null = nullptr;
+-  // If the value is obviously null, we're done.
+   if (auto *PointerValue = dyn_cast<llvm::PointerType>(Value->getType())) {
+     Null = CGM.getNullPointer(PointerValue, Type);
+   } else {
+     assert(Value->getType()->isIntegerTy());
+     Null = llvm::ConstantInt::get(IntPtrTy, 0);
+   }
+-  if (Value == Null)
+-    return Value;
+ 
+   // If both schemas sign the same way, we're done.
+   if (equalAuthPolicies(CurAuthInfo, NewAuthInfo)) {
+@@ -385,38 +382,90 @@ llvm::Value *CodeGenFunction::emitPointerAuthResign(
+       return Value;
+   }
+ 
+-  llvm::BasicBlock *InitBB = Builder.GetInsertBlock();
+-  llvm::BasicBlock *ResignBB = nullptr, *ContBB = nullptr;
++  bool CurAuthNull = CurAuthInfo && CurAuthInfo.authenticatesNullValues();
++  bool NewAuthNull = NewAuthInfo && NewAuthInfo.authenticatesNullValues();
++
++  if (!CurAuthNull && !NewAuthNull) {
++    // If the value is obviously null, we're done.
++    if (Value == Null)
++      return Value;
++
++    llvm::BasicBlock *InitBB = Builder.GetInsertBlock();
++    llvm::BasicBlock *ResignBB = nullptr, *ContBB = nullptr;
++
++    // Null pointers have to be mapped to null, and the ptrauth_resign
++    // intrinsic doesn't do that.
++    if (!IsKnownNonNull && !llvm::isKnownNonZero(Value, CGM.getDataLayout())) {
++      ContBB = createBasicBlock("resign.cont");
++      ResignBB = createBasicBlock("resign.nonnull");
++
++      auto *IsNonNull = Builder.CreateICmpNE(Value, Null);
++      Builder.CreateCondBr(IsNonNull, ResignBB, ContBB);
++      EmitBlock(ResignBB);
++    }
+ 
+-  // Null pointers have to be mapped to null, and the ptrauth_resign
+-  // intrinsic doesn't do that.
+-  if (!IsKnownNonNull && !llvm::isKnownNonZero(Value, CGM.getDataLayout())) {
+-    ContBB = createBasicBlock("resign.cont");
+-    ResignBB = createBasicBlock("resign.nonnull");
++    // Perform the auth/sign/resign operation.
++    if (!NewAuthInfo)
++      Value = EmitPointerAuthAuth(CurAuthInfo, Value);
++    else if (!CurAuthInfo)
++      Value = EmitPointerAuthSign(NewAuthInfo, Value);
++    else
++      Value = emitPointerAuthResignCall(Value, CurAuthInfo, NewAuthInfo);
++
++    // Clean up with a phi if we branched before.
++    if (ContBB) {
++      EmitBlock(ContBB);
++      auto *Phi = Builder.CreatePHI(Value->getType(), 2);
++      Phi->addIncoming(Null, InitBB);
++      Phi->addIncoming(Value, ResignBB);
++      Value = Phi;
++    }
+ 
+-    auto *IsNonNull = Builder.CreateICmpNE(Value, Null);
+-    Builder.CreateCondBr(IsNonNull, ResignBB, ContBB);
+-    EmitBlock(ResignBB);
++    return Value;
+   }
+ 
+-  // Perform the auth/sign/resign operation.
++  // At least one side authenticates null values.
+   if (!NewAuthInfo)
++    return EmitPointerAuthAuth(CurAuthInfo, Value);
++  if (!CurAuthInfo)
++    return EmitPointerAuthSign(NewAuthInfo, Value);
++  if (CurAuthNull && NewAuthNull)
++    return emitPointerAuthResignCall(Value, CurAuthInfo, NewAuthInfo);
++  if (CurAuthNull) {
+     Value = EmitPointerAuthAuth(CurAuthInfo, Value);
+-  else if (!CurAuthInfo)
+-    Value = EmitPointerAuthSign(NewAuthInfo, Value);
+-  else
+-    Value = emitPointerAuthResignCall(Value, CurAuthInfo, NewAuthInfo);
+-
+-  // Clean up with a phi if we branched before.
+-  if (ContBB) {
+-    EmitBlock(ContBB);
+-    auto *Phi = Builder.CreatePHI(Value->getType(), 2);
+-    Phi->addIncoming(Null, InitBB);
+-    Phi->addIncoming(Value, ResignBB);
+-    Value = Phi;
++    return emitPointerAuthResign(Value, Type, CGPointerAuthInfo(), NewAuthInfo,
++                                 IsKnownNonNull);
+   }
+ 
+-  return Value;
++  // Source leaves null unsigned; destination signs null.
++  if (Value == Null)
++    return EmitPointerAuthSign(NewAuthInfo, Null);
++  if (IsKnownNonNull || llvm::isKnownNonZero(Value, CGM.getDataLayout()))
++    return emitPointerAuthResignCall(Value, CurAuthInfo, NewAuthInfo);
++
++  llvm::BasicBlock *NullBB = createBasicBlock("resign.null");
++  llvm::BasicBlock *NonNullBB = createBasicBlock("resign.nonnull");
++  llvm::BasicBlock *ContBB = createBasicBlock("resign.cont");
++
++  auto *IsNonNull = Builder.CreateICmpNE(Value, Null);
++  Builder.CreateCondBr(IsNonNull, NonNullBB, NullBB);
++
++  EmitBlock(NullBB);
++  llvm::Value *SignedNull = EmitPointerAuthSign(NewAuthInfo, Null);
++  llvm::BasicBlock *NullEndBB = Builder.GetInsertBlock();
++  Builder.CreateBr(ContBB);
++
++  EmitBlock(NonNullBB);
++  llvm::Value *Resigned =
++      emitPointerAuthResignCall(Value, CurAuthInfo, NewAuthInfo);
++  llvm::BasicBlock *NonNullEndBB = Builder.GetInsertBlock();
++  Builder.CreateBr(ContBB);
++
++  EmitBlock(ContBB);
++  auto *Phi = Builder.CreatePHI(Value->getType(), 2);
++  Phi->addIncoming(SignedNull, NullEndBB);
++  Phi->addIncoming(Resigned, NonNullEndBB);
++  return Phi;
+ }
+ 
+ void CodeGenFunction::EmitPointerAuthCopy(PointerAuthQualifier Qual, QualType T,
+diff --git a/clang/include/clang/Basic/Attr.td b/clang/include/clang/Basic/Attr.td
+index 61ef3fb..e59f6f2 100644
+--- a/clang/include/clang/Basic/Attr.td
++++ b/clang/include/clang/Basic/Attr.td
+@@ -3836,7 +3836,8 @@ def PointerAuth : TypeAttr {
+   let Spellings = [CustomKeyword<"__ptrauth">];
+   let Args = [IntArgument<"Key">,
+               BoolArgument<"AddressDiscriminated", 1>,
+-              IntArgument<"ExtraDiscriminator", 1>];
++              IntArgument<"ExtraDiscriminator", 1>,
++              StringArgument<"Option", 1>];
+   let Documentation = [PtrAuthDocs];
+ }
+ 

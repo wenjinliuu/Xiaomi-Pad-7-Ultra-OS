@@ -1,0 +1,29 @@
+Subject: Build libcc_kext with the selected kernel target
+Upstream: https://github.com/UniXNU/UniXNU @ ef97191f9624513d043f72de91f778d8e3f4f3d3
+Why: Explicit arm64 flags override the shim. An unkeyed cached archive can also keep the previous slice.
+Verify: bash tools/h3_toolchain/run.sh kernel (H3_BASE and H3_LAB as in docs/host.md).
+Retire when upstream supports this behavior and the same offline checks pass.
+--- a/scripts/linux/prepare-xnu.py
++++ b/scripts/linux/prepare-xnu.py
+@@ -109,8 +109,10 @@
+     # kernel headers (Kernel.framework); inttypes.h, stdio.h and gethostuuid.h come from Libc and Libsyscall, as they
+     # do from an SDK's usr/include.
+     out = FAKEROOT / 'usr/local/lib/kernel/libcc_kext.a'
+-    if out.is_file():
+-        return
++    sys.path.insert(0, str(ROOT / 'scripts'))
++    from kernel_target import ARCH, TRIPLE
++    # Rebuild the six small objects even when another profile populated this fakeroot.
++    out.unlink(missing_ok=True)
+     src = ROOT / '.cache/linux'
+     fetch(src / 'llvm-project', 'https://github.com/llvm/llvm-project', LLVM_COMMIT,
+           'compiler-rt/lib/profile', 'compiler-rt/include/profile')
+@@ -120,7 +122,7 @@
+     objects.mkdir(parents=True, exist_ok=True)
+     out.parent.mkdir(parents=True, exist_ok=True)
+     for name in PROFILE_SOURCES:
+-        subprocess.run(['xcrun', 'clang', '-target', 'arm64-apple-ios17.0', '-arch', 'arm64', '-isysroot', FAKEROOT,
++        subprocess.run(['xcrun', 'clang', '-target', TRIPLE, '-arch', ARCH, '-isysroot', FAKEROOT,
+                         '-mkernel', '-DKERNEL_USE', '-O3', '-fPIC', '-w',
+                         '-I', rt / 'include', '-I', FAKEROOT / 'System/Library/Frameworks/Kernel.framework/Headers',
+                         '-idirafter', src / 'Libc/include', '-idirafter', XNU / 'libsyscall/wrappers',

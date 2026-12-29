@@ -252,17 +252,37 @@ bash "$project/tools/h3_toolchain/run.sh" tools
 bash "$project/tools/h3_toolchain/run.sh" llvm
 ```
 
-说明：[`llvm.sh`](../tools/h3_toolchain/llvm.sh) 在稀疏检出 `llvm-project` 时显式包含 `libc`（规避 CMake 路径校验失败），并以 `-O0 -DNDEBUG`、`-DLLVM_USE_LINKER=lld` 和 `-DLLVM_ENABLE_ASSERTIONS=ON` 构建以适配当前 VPS 的内存与时间预算；若后续推进完整 XNU 内核编译，应改回 `-O2`/`-O3`。
+说明：[`llvm.sh`](../tools/h3_toolchain/llvm.sh) 在稀疏检出 `llvm-project` 时显式包含 `libc`（规避 CMake 路径校验失败），叠加上游 `llvm-xnu-builtin-type.patch` 与本项目最小补丁 [`patches/llvm/llvm-ptrauth-authenticates-null-values.patch`](../patches/llvm/llvm-ptrauth-authenticates-null-values.patch)，从 H3 续 3 起以 `-O2 -DNDEBUG`、`-DLLVM_USE_LINKER=lld` 和 `-DLLVM_ENABLE_ASSERTIONS=OFF` 构建，限制 `-j3` 和 `LLVM_PARALLEL_LINK_JOBS=1`。重配旧构建目录前先检查 `df -h /`。[`run.sh`](../tools/h3_toolchain/run.sh) 同步在沙箱 `/usr/bin` 映射 `csh -> /host/bin/tcsh` 以满足 XNU `SETUP/config/doconf` 的 `#!/bin/csh -f`。
 
-离线联测与真实 XNU 准备验证各跑两轮并核对摘要。`prep` 保留 `board.toml` 的 `example = true` 保护，仅向 `HOST_CC` 包装注入私有 `/host/usr/include` 与 `/host/usr/lib/x86_64-linux-gnu`（防止宿主头文件泄露到目标交叉编译），复现 `xnu-12377.121.6` 的 `make installhdrs`、预期中的 `arm64e` 4 参数 `__ptrauth` 阻塞以及 `arm64`/`arm64e` 支持库对照：
+离线联测与真实 XNU 准备验证各跑两轮并核对摘要。`check` 同步核验 4 参数 `__ptrauth("authenticates-null-values")` 的 `arm64e` 汇编生成与 3 组负例；`prep` 保留 `board.toml` 的 `example = true` 保护，仅向 `HOST_CC` 包装注入私有 `/host/usr/include` 与 `/host/usr/lib/x86_64-linux-gnu`（防止宿主头文件泄露到目标交叉编译），验证 `xnu-12377.121.6` 的 `make installhdrs`、`arm64e` `build-firehose.sh` 与 `arm64`/`arm64e` 支持库：
 
 ```bash
 for i in 1 2; do
   bash "$project/tools/h3_toolchain/run.sh" check >"$H3_LAB/logs/check.$i" 2>&1
   bash "$project/tools/h3_toolchain/run.sh" prep  >"$H3_LAB/logs/prep.$i"  2>&1
 done
-grep -E '^(arm64|arm64e)\.macho ' "$H3_LAB/logs/check.1" "$H3_LAB/logs/check.2"
-grep -E '^(Patched XNU|Kernel\.framework|Confirmed arm64e|ARTIFACT )' "$H3_LAB/logs/prep.1" "$H3_LAB/logs/prep.2"
+grep -E '^(arm64|arm64e)\.macho |^ptrauth4 ' "$H3_LAB/logs/check.1" "$H3_LAB/logs/check.2"
+grep -E '^(Patched XNU|Kernel\.framework|ARTIFACT )' "$H3_LAB/logs/prep.1" "$H3_LAB/logs/prep.2"
 ```
 
-详见 [H3 工具链实验记录](runs/2026-12-29-H3-2.md)。
+详见 [H3 工具链实验记录](runs/2026-12-29-H3-2.md)与 [H3 续 2 补丁验证记录](runs/2026-12-29-H3-3.md)。
+
+## H3 续 3 · 断网构建 jinghu 的 arm64e XNU
+
+复用上述只读 `H3_BASE` 和内核线独占的 `H3_LAB`。先完成优化版 `llvm` 和 `check`。审阅 [UniXNU 补丁](../patches/unixnu/) 与 [内核实验脚本](../tools/h3_toolchain/xnu_kernel.py) 后执行下列命令。每次使用新的私有副本，`kernel-stage` 只核对输入、配置、补丁树与准备环境，可单独运行。
+
+```bash
+bash "$project/tools/h3_toolchain/run.sh" kernel-stage
+bash "$project/tools/h3_toolchain/run.sh" kernel
+```
+
+在输出的 `Results: /work/kernel-…` 对应的 `$H3_LAB/work/kernel-…` 查看 `bootstrap.log`、`archive-1.log` 至 `archive-5.log` 和 `link.log`。首轮 `XNU_BOOTSTRAP=1` 省略外部归档，必须在 ld64 重现[基线的四个未定义符号](runs/2026-12-29-H3-4.md)，随后核对编译记录与 `link.filelist` 中的每个对象。ArmCpu 使用[玄戒公共层的私有副本及可选休眠补丁](../patches/xring-o1/01-optional-sleep.patch)。在 XNU 副本应用[三个本地补丁](../patches/xnu/)后，先复测无外部归档的 `XNU_BOOTSTRAP=1`（`bootstrap-fixed.log`）。再按 `board.toml` 顺序构建归档，执行 `XNU_BOOTSTRAP=0`。核对成品与 bootstrap 哈希不同、入口正确且 `link.map` 含实际归档成员后才算通过。全程保留示例板保护，不制作预链接镜像。
+
+另可用纯 Python 对同一次运行的产物做[独立只读核验](../tools/h3_toolchain/verify_kernel.py)。将 `stage` 设为该轮输出中 `Results:` 后的沙箱路径。
+
+```bash
+obj="$H3_LAB${stage:?}/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837"
+python3 -I "$project/tools/h3_toolchain/verify_kernel.py" "$obj/mach.development.bcm2837.unstripped"
+```
+
+[第二轮记录](runs/2026-12-29-H3-4-2.md)列出了具体修复、各阶段退出码与验证边界。

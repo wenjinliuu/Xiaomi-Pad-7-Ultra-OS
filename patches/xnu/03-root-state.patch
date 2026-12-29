@@ -1,0 +1,25 @@
+Upstream: https://github.com/apple-oss-distributions/xnu @ ac9718fb1af618d5ce8678d0dc6e8a58f252216f
+Scope: jinghu only, after the 176-patch XNU tree 92d3fe2fd2d37f5e404d34058d090300fcba8cfd.
+Why: macOS VFS always checks both globals. Keep the original unaccepted/NODEV state without enabling owner root audit or trust.
+Verify: bash tools/h3_toolchain/run.sh kernel (see docs/host.md). Check the final ld64 map and undefined names.
+Retire when the selected upstream profiles supply or condition these references and the same link passes.
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1236,4 +1236,7 @@
+ }
+
++/* VFS must still reject owner-root fallback when the audit is disabled. */
++volatile int native_owner_root_accepted = 0;
++volatile dev_t native_owner_root_mount_device = NODEV;
+ #if defined(XNU_OWNER_ROOT_AUDIT) && XNU_OWNER_ROOT_AUDIT
+ #if defined(XNU_OWNER_ROOT_TRUST) && XNU_OWNER_ROOT_TRUST
+@@ -1242,9 +1245,7 @@
+ volatile int native_owner_root_trust_enabled = 0;
+ #endif
+-volatile int native_owner_root_accepted = 0;
+ volatile int native_owner_root_apple_autherr = -1;
+ volatile int native_owner_root_decision = -1;
+ volatile int native_owner_root_readonly = -1;
+-volatile dev_t native_owner_root_mount_device = NODEV;
+ volatile dev_t native_owner_root_selected_device = NODEV;
+ void native_owner_root_accepted_checkpoint(int, int);
