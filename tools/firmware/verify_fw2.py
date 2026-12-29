@@ -18,6 +18,7 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+from verify_gop import verify_gop
 from verify_ramlog import verify_ramlog
 
 WORK = Path("/work")
@@ -59,6 +60,7 @@ FW_PATCHES = (
     "0002-silicium-sec-entry-arg-hob.patch",
     "0003-jinghu-unixnu-darwinboot-fv.patch",
     "0005-jinghu-unixnu-disable-ramoops.patch",
+    "0006-jinghu-gop-recovery.patch",
 )
 
 VERIFY_MODULES = (
@@ -265,6 +267,7 @@ def build_and_verify(ws: Path, edk2: Path, jobs: int) -> None:
 
     out_root = ws / "Build/jinghuPkg/DEBUG_CLANGPDB"
     verify_ramlog(ws, out_root / "AARCH64")
+    verify_gop(ws, out_root / "AARCH64")
     fd = out_root / "FV/SILICIUM_UEFI.fd"
     fvmain = out_root / "FV/FVMAIN.Fv"
     if not fd.is_file() or fd.stat().st_size != FD_SIZE_BYTES:
