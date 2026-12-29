@@ -15,8 +15,8 @@ jobs=${JOBS:-2}
 
 mode=${1:-}
 case "$mode" in
-  fetch|preflight|probe) ;;
-  *) echo "usage: $0 fetch|preflight|probe" >&2; exit 2 ;;
+  fetch|preflight|probe|fw2) ;;
+  *) echo "usage: $0 fetch|preflight|probe|fw2" >&2; exit 2 ;;
 esac
 
 mkdir -p "$lab/repos" "$lab/logs"
@@ -62,9 +62,17 @@ if [[ "$mode" == fetch ]]; then
     '
 fi
 
-# Clean per-run writable workspace for offline preflight / probe
+# Clean per-run writable workspace for offline preflight / probe / fw2
 rm -rf "$lab/work"
 mkdir -p "$lab/work"
+
+if [[ "$mode" == fw2 ]]; then
+  script=/recipe/verify_fw2.py
+  script_args=()
+else
+  script=/recipe/verify_fw1.py
+  script_args=("$mode")
+fi
 
 exec env -i PATH=/usr/bin:/bin timeout 900s nice -n 10 ionice -c3 "$base/local/usr/bin/bwrap" \
   --unshare-all --die-with-parent --new-session \
@@ -79,7 +87,7 @@ exec env -i PATH=/usr/bin:/bin timeout 900s nice -n 10 ionice -c3 "$base/local/u
   --ro-bind "$repo_root/patches/firmware" /fw-patches \
   --bind "$lab/work" /work \
   --chdir /work \
-  --setenv HOME /tmp/home --setenv PYTHONDONTWRITEBYTECODE 1 --setenv JOBS "$jobs" \
+  --setenv HOME /tmp/home --setenv PYTHONDONTWRITEBYTECODE 1 --setenv PYTHONHASHSEED 0 --setenv JOBS "$jobs" \
   --setenv PATH /host/usr/lib/llvm-18/bin:/host/usr/bin:/host/bin:/tools/bin:/usr/bin:/bin \
   --setenv LD_LIBRARY_PATH /host/usr/lib/x86_64-linux-gnu:/tools/lib/x86_64-linux-gnu \
-  -- python3 -X utf8 /recipe/verify_fw1.py "$mode"
+  -- python3 -X utf8 "$script" "${script_args[@]}"
