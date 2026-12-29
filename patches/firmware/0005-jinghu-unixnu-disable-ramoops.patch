@@ -1,0 +1,26 @@
+From: Xiaomi-Pad-7-Ultra-OS (track/device, D0)
+Target-Repo: https://github.com/ayyy7128/Mu-XringO1
+Target-Commit: d2056215c99dee6fc2facd9a0a2dd2490889603b
+Applies-After: 0003-jinghu-unixnu-darwinboot-fv.patch (with or without 0004)
+Reason: The DEBUG SerialPortLib can initialize or append to Android's pmsg
+        before memory discovery. Zero both fixed PCDs for jinghu UniXNU.
+        Dropping the overrides would fall back to Android's console.
+Verify: tools/firmware/run.sh fw3 and bash tools/device/replay.sh
+Retirement: Replace when a non-conflicting, independently verified log sink exists.
+
+diff --git a/Platforms/Xiaomi/jinghuPkg/jinghu.dsc b/Platforms/Xiaomi/jinghuPkg/jinghu.dsc
+--- a/Platforms/Xiaomi/jinghuPkg/jinghu.dsc
++++ b/Platforms/Xiaomi/jinghuPkg/jinghu.dsc
+@@ -46,6 +46,12 @@
+   gO1PkgTokenSpaceGuid.PcdO1DefaultFbBase|0x29BFF000
+   gO1PkgTokenSpaceGuid.PcdO1SpmiBase|0xE0001000
+   gO1PkgTokenSpaceGuid.PcdO1SpmiChannel|1
++!if $(UNIXNU_ENABLE) == 1
++  # O1RamLogLib: return before touching the Android ramoops buffer.
++  gO1PkgTokenSpaceGuid.PcdO1RamoopsConsoleBase|0x0
++  gO1PkgTokenSpaceGuid.PcdO1RamoopsConsoleSize|0x0
++!else
+   gO1PkgTokenSpaceGuid.PcdO1RamoopsConsoleBase|0xA00C0000
+   gO1PkgTokenSpaceGuid.PcdO1RamoopsConsoleSize|0x00040000
++!endif
+   gO1PkgTokenSpaceGuid.PcdO1UsbOtgEnGpio7Bit|14

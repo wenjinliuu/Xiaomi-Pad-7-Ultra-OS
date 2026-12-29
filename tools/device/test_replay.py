@@ -14,12 +14,25 @@ FULL = UEFI + DARWIN + XNU
 OLD = FULL.replace(RUN, b"00000001")
 
 
-def snapshot(trace):
-    return subprocess.run([os.environ["D0_WRITER"]], input=trace, capture_output=True,
+def snapshot(trace, flags="00", *, before_init=False):
+    args = [os.environ["D0_WRITER"] + "-" + flags]
+    if before_init:
+        args.append("--before-init")
+    return subprocess.run(args, input=trace, capture_output=True,
                           check=True, timeout=5).stdout
 
 
 class Replay(unittest.TestCase):
+    def test_disabled_writer_preserves_buffer(self):
+        # Empty input still runs SerialPortInitialize. Write reports the byte
+        # count even when disabled, so compare all bytes, not the return code.
+        initial = b"\xa5" + bytes(139)
+        for trace, early in ((b"", False), (FULL * 5, False), (FULL, True)):
+            self.assertNotEqual(snapshot(trace, before_init=early), initial)
+            for flags in ("01", "10", "11"):
+                with self.subTest(flags=flags, length=len(trace), early=early):
+                    self.assertEqual(snapshot(trace, flags, before_init=early), initial)
+
     def test_ring_boundaries(self):
         for length in (0, 1, 127, 128, 129, 255, 256, 257, 513):
             with self.subTest(length=length):

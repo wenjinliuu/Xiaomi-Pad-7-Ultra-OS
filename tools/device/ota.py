@@ -172,7 +172,7 @@ def check_layout(blob):
         return int(value, 16)
     log = pcd("Base")
     require((log, log + pcd("Size")) == pmsg_range, "reassess Mu log mapping")
-    print("BLOCKED: Mu log overlaps predicted pmsg by", pmsg, "bytes. No live map or .C11 proof.")
+    print("BLOCKED: unpatched Mu log overlaps predicted pmsg by", pmsg, "bytes. No live map or .C11 proof.")
 
 
 if __name__ == "__main__":
