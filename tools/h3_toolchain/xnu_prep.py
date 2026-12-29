@@ -16,7 +16,6 @@ from tools import stage_os
 from unixnu import kernel
 
 EXPECTED_TREE = "92d3fe2fd2d37f5e404d34058d090300fcba8cfd"
-EXPECTED_PTRAUTH_ERR = "'__ptrauth' qualifier must take between 1 and 3 arguments"
 PROFILE_SOURCES = (
     "InstrProfiling",
     "InstrProfilingBuffer",
@@ -216,17 +215,17 @@ require((kf / "Headers/kern/clock.h").is_file() or (kf / "PrivateHeaders/kern/cl
         "Kernel.framework kern/clock.h")
 print(f"Kernel.framework: Headers={hdr_count}, PrivateHeaders={priv_count}", flush=True)
 
-# 6. Reproduce the arm64e 4-arg __ptrauth blocker on build-firehose.sh, then confirm arm64 control.
-fh_arm64e = run_logged(
+# 6. Verify arm64e build-firehose.sh passes with patched 4-arg __ptrauth Clang.
+run_logged(
     stage, "06_firehose_arm64e",
     ["bash", root / "scripts/build-firehose.sh"],
     root, dict(hdr_env, UNIXNU_XNU_ARCH="arm64e", UNIXNU_IOS_VERSION="27.0"),
-    expect_rc=1,
+    expect_rc=0,
 )
-require(EXPECTED_PTRAUTH_ERR in fh_arm64e.stdout and "OS_PTRAUTH_SIGNED_PTR_AUTH_NULL" in fh_arm64e.stdout,
-        "unexpected arm64e firehose failure; reassess blocker")
-print("Confirmed arm64e firehose blocker:", EXPECTED_PTRAUTH_ERR, flush=True)
+fh_arm64e = stage / "libfirehose_kernel_arm64e.a"
+shutil.copyfile(fakeroot / "usr/local/lib/kernel/libfirehose_kernel.a", fh_arm64e)
 
+# Keep arm64 control verification as well.
 run_logged(
     stage, "07_firehose_arm64_control",
     ["bash", root / "scripts/build-firehose.sh"],
@@ -264,6 +263,7 @@ run_logged(stage, "09_cc_kext_arm64e_libtool",
            ["xcrun", "libtool", "-static", "-o", cc_arm64e, *objs], root, hdr_env)
 
 for label, path, expect_arch in (
+    ("libfirehose_kernel.a (arm64e)", fh_arm64e, "arm64e"),
     ("libfirehose_kernel.a (arm64 control)", fakeroot / "usr/local/lib/kernel/libfirehose_kernel.a", "arm64"),
     ("libcc_kext.a (prepare-xnu.py arm64)", fakeroot / "usr/local/lib/kernel/libcc_kext.a", "arm64"),
     ("libcc_kext_arm64e.a (6-unit probe)", cc_arm64e, "arm64e"),

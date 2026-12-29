@@ -4,6 +4,7 @@ set -euo pipefail
 umask 077
 test "$(id -u)" != 0
 here=$(cd "$(dirname "$0")" && pwd)
+patches=$(cd "$here/../../patches" && pwd)
 old=$(realpath -e "${H3_BASE:?set H3_BASE to the previous H3 lab}")
 lab=$(realpath -e "${H3_LAB:?set H3_LAB to a new private directory}")
 test "$old" != "$lab"
@@ -56,12 +57,15 @@ directory = Path("bin")
 directory.mkdir()
 shims = {"xcrun", "plutil", "codesign"}
 for item in Path("/usr/bin").iterdir():
-    if item.name not in shims | {"which"}:
+    if item.name not in shims | {"which", "csh"}:
         (directory/item.name).symlink_to("/base/bin/" + item.name)
 (directory/"which").symlink_to("/usr/bin/which.debianutils")
 for name in shims:
     (directory/name).symlink_to("/core/scripts/linux/" + name)
+(directory/"csh").symlink_to("/host/bin/tcsh")
 PY
+elif [[ ! -L bin/csh ]]; then
+  ln -s /host/bin/tcsh bin/csh
 fi
 exec env -i PATH=/usr/bin:/bin nice -n 15 ionice -c3 "$old/local/usr/bin/bwrap" \
   --unshare-all --die-with-parent --new-session --ro-bind /usr /usr \
@@ -69,7 +73,7 @@ exec env -i PATH=/usr/bin:/bin nice -n 15 ionice -c3 "$old/local/usr/bin/bwrap" 
   --dev /dev --proc /proc --tmpfs /tmp --dir /tmp/home \
   --ro-bind "$old/host" /host --ro-bind "$old/local/usr" /tools --ro-bind "$core" /core \
   --ro-bind "$old/jinghu-work/repos/xnu" /xnu --ro-bind "$old/jinghu-work/repos" /repos \
-  --ro-bind "$old/upstream" /upstream --ro-bind "$here" /recipe \
+  --ro-bind "$old/upstream" /upstream --ro-bind "$here" /recipe --ro-bind "$patches" /patches \
   --ro-bind "$lab/sources" /sources --bind "$lab/work" /work --bind "$lab/out" /opt/unixnu-linux \
   --ro-bind "$lab/bin" /usr/bin --ro-bind /usr/bin /base/bin --symlink /usr/lib /base/lib --symlink /usr/libexec /base/libexec --symlink /usr/include /base/include \
   --chdir /work --setenv HOME /tmp/home --setenv PYTHONDONTWRITEBYTECODE 1 \

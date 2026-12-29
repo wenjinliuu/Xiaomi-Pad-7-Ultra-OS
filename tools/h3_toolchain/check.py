@@ -61,6 +61,63 @@ def check_host(bindir):
     require("GNU M4" in run("xcrun", "gm4", "--version"), "gm4 shim")
 
 
+def check_ptrauth_null_auth(env):
+    """Verify 4-arg __ptrauth("authenticates-null-values") CodeGen and diagnostics."""
+    src = Path("ptrauth4.c")
+    src.write_text(
+        "#include <ptrauth.h>\n"
+        'struct U { void * __ptrauth(ptrauth_key_process_independent_data, 1, '
+        'ptrauth_string_discriminator("ucred.cr_label"), "authenticates-null-values") cr_label; };\n'
+        'struct N { void * __ptrauth(ptrauth_key_process_independent_data, 1, '
+        'ptrauth_string_discriminator("ucred.cr_label")) normal_ptr; };\n'
+        "void store_null_auth(struct U *u) { u->cr_label = (void *)0; }\n"
+        "void store_null_norm(struct N *n) { n->normal_ptr = (void *)0; }\n"
+        "void *load_auth(struct U *u) { return u->cr_label; }\n"
+        "void *load_norm(struct N *n) { return n->normal_ptr; }\n"
+        "void copy_auth(struct U *dst, struct U *src) { *dst = *src; }\n"
+        "void sink(struct U *u);\n"
+        "void local_init_null_auth(void) { struct U m = { .cr_label = (void *)0 }; sink(&m); }\n"
+    )
+    asm = run(
+        "xcrun", "clang", "-target", "arm64e-apple-ios27.0", "-O2", "-S",
+        str(src), "-o", "-", env=env,
+    )
+    funcs = {}
+    cur = None
+    for line in asm.splitlines():
+        m = re.match(r"^_([a-z0-9_]+):", line)
+        if m:
+            cur = m.group(1)
+            funcs[cur] = []
+        elif cur:
+            funcs[cur].append(line)
+            if "-- End function" in line:
+                cur = None
+    for name in ("store_null_auth", "local_init_null_auth"):
+        body = "\n".join(funcs.get(name, []))
+        require("pacda\t" in body and "cbz\t" not in body, f"{name} unconditional pacda")
+    require("str\txzr," in "\n".join(funcs.get("store_null_norm", [])), "3-arg store_null_norm")
+    load_a = "\n".join(funcs.get("load_auth", []))
+    require("autda\t" in load_a and "cbz\t" not in load_a, "load_auth unconditional autda")
+    load_n = "\n".join(funcs.get("load_norm", []))
+    require("autda\t" in load_n and "cbz\t" in load_n, "3-arg load_norm cbz bypass")
+    copy_a = "\n".join(funcs.get("copy_auth", []))
+    require("autda\t" in copy_a and "pacda\t" in copy_a and "cbz\t" not in copy_a, "copy_auth resign")
+
+    for label, snippet, expected in (
+        ("bad_opt", 'void * __ptrauth(2, 1, 0, "bogus") p;\n', "invalid '__ptrauth' qualifier option 'bogus'"),
+        ("non_str", "void * __ptrauth(2, 1, 0, 123) p;\n", "argument must be a string literal of char type"),
+        ("five_args", 'void * __ptrauth(2, 1, 0, "authenticates-null-values", 0) p;\n',
+         "'__ptrauth' qualifier must take between 1 and 4 arguments"),
+    ):
+        res = subprocess.run(
+            ["xcrun", "clang", "-target", "arm64e-apple-ios27.0", "-fsyntax-only", "-x", "c", "-"],
+            input=snippet, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+        require(res.returncode != 0 and expected in res.stdout, f"ptrauth negative {label}: {res.stdout}")
+    print("ptrauth4 CodeGen + 3 negative controls: OK", flush=True)
+
+
 def check_link(arch, platform, version, env):
     obj, archive, image = (arch + suffix for suffix in (".o", ".a", ".macho"))
     flags = ["-ffreestanding", "-mkernel", "-fno-stack-protector"]
@@ -114,5 +171,6 @@ mac = os.environ.copy()
 for key in ("DARWIN_TRIPLE", "CROSS_EXTRA_FLAGS"):
     mac.pop(key)
 check_link("arm64e", "macos", "26.0", mac)
+check_ptrauth_null_auth(mac)
 check_iig(run("xcrun", "-find", "iig").strip())
 print("Toolchain probes complete. No board image built.")
