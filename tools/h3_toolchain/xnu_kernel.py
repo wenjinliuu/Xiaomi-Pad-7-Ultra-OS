@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -31,7 +32,8 @@ def configure(stage, root, env, host_wrap):
     for name in ("xnu", "libpthread", "corecrypto-2023"):
         (root / "refer" / name).symlink_to(Path("/repos") / name)
     (root / "drivers").mkdir()
-    (root / "drivers/ArmCpu").symlink_to(SOC / "drivers/ArmCpu")
+    shutil.copytree(SOC / "drivers/ArmCpu", root / "drivers/ArmCpu")
+    subprocess.run(["git", "apply", "/patches/xring-o1/01-optional-sleep.patch"], cwd=root, check=True)
     (root / "drivers/ArmDTPlatform").symlink_to("/core/drivers/ArmDTPlatform")
 
     sys.path.insert(0, str(root / "scripts"))
@@ -75,9 +77,15 @@ def run(stage, root, env, name, cmd, bootstrap=False):
         # Full Clang diagnostics can exceed 100 MiB. Keep the raw log on disk.
         tail = subprocess.check_output(["tail", "-n", "5000", log], text=True, errors="replace")
         print("\n".join(tail.splitlines()[-24:]))
-        if not (bootstrap and "Undefined symbols for architecture arm64e" in tail
-                and "symbol(s) not found" in tail):
+        missing = set(re.findall(r'^  "([^"]+)", referenced from:', tail, re.M))
+        if not (bootstrap and rc == 2 and "Undefined symbols for architecture arm64e" in tail
+                and "symbol(s) not found" in tail and missing == {
+                    "_native_exit_trace", "_native_gpu_addon_stage",
+                    "_native_owner_root_accepted", "_native_owner_root_mount_device",
+                }):
             raise SystemExit(rc)
+    elif bootstrap:
+        raise SystemExit("Unexpected baseline link success: reassess local XNU patches")
 
 
 def archive(path, env):
@@ -105,17 +113,26 @@ def audit_objects(obj):
     print("Verified arm64e link.filelist objects:", len(files))
 
 
-def audit_image(image):
+def audit_image(image, link_map):
     data = image.read_bytes()
     magic, cpu, sub, kind = struct.unpack_from("<4I", data)
     require((magic, cpu, sub & 255, kind) == (0xfeedfacf, 0x100000c, 2, 2), "arm64e MH_EXECUTE")
+    require(struct.unpack_from("<I", data, 24)[0] & 1, "MH_NOUNDEFS")
     require(not subprocess.check_output(["llvm-nm", "-u", image]).strip(), "undefined symbols")
     headers = subprocess.check_output(["llvm-objdump", "--macho", "--private-headers", image], text=True)
     pc = re.search(r"\bpc (0x[0-9a-fA-F]+)", headers)
     symbols = subprocess.check_output(["llvm-nm", image], text=True)
-    entry = re.search(r"^([0-9a-fA-F]+) [Tt] __start$", symbols, re.M)
+    entry = re.search(r"^([0-9a-fA-F]+) [SsTt] __start$", symbols, re.M)
     require("LC_UNIXTHREAD" in headers and pc and entry and
             int(pc[1], 16) == int(entry[1], 16) != 0, "kernel entry vs __start")
+    # llvm-nm reports S for __TEXT_EXEC,__text. Verify the actual mapped section.
+    mapping = link_map.read_text(errors="surrogateescape")  # Literal bytes in ld64 symbol names.
+    section = re.search(r"^(0x\w+)\s+(0x\w+)\s+__TEXT_EXEC\s+__text$", mapping, re.M)
+    require(section and int(section[1], 16) <= int(pc[1], 16) < int(section[1], 16) + int(section[2], 16),
+            "entry outside __TEXT_EXEC,__text")
+    for _, archive_name in ARCHIVES[2:]:
+        require(f"/{archive_name}(" in mapping, f"missing archive members: {archive_name}")
+    require("__thread_starts" in headers, "arm64e threaded starts")
     print("KERNEL", image.name, len(data), "pc", pc[1], "sha256", hashlib.sha256(data).hexdigest())
 
 
@@ -137,8 +154,16 @@ def main():
             args = entry.split()
         run(stage, root, env, f"archive-{index}", ["python3", "scripts/" + args[0], *args[1:]])
         archive(root / "build" / output, env)
-    run(stage, root, dict(env, XNU_BOOTSTRAP="0"), "link", base)
-    audit_image(obj / "mach.development.bcm2837.unstripped")
+    # Keep the baseline bootstrap and its 176-patch hash independent of the local fixes.
+    work = root / ".cache/xnu-work"
+    for patch in sorted(Path("/patches/xnu").glob("*.patch")):
+        print("Applying", patch.name)
+        subprocess.run(["git", "apply", patch], cwd=work, check=True)
+    link_map = stage / "link.map"
+    final_env = dict(env, XNU_BOOTSTRAP="0", XNU_EXTRA_LD_ARCHIVES=f"-Wl,-map,{link_map}")
+    run(stage, root, final_env, "link", base)
+    audit_objects(obj)
+    audit_image(obj / "mach.development.bcm2837.unstripped", link_map)
 
 
 if __name__ == "__main__":
