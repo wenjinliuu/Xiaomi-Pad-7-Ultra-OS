@@ -276,4 +276,13 @@ bash "$project/tools/h3_toolchain/run.sh" kernel-stage
 bash "$project/tools/h3_toolchain/run.sh" kernel
 ```
 
-在输出的 `Results: /work/kernel-…` 对应的 `$H3_LAB/work/kernel-…` 查看 `bootstrap.log`、`archive-1.log` 至 `archive-5.log` 和 `link.log`。首轮 `XNU_BOOTSTRAP=1` 省略外部归档，允许在 ld64 报未定义符号后核对编译记录与 `link.filelist` 中的每个对象。按 `board.toml` 顺序构建归档后，第二轮必须成功链接并核验 `mach.development.bcm2837.unstripped`。全程只调用内核脚本，保留示例板保护，不制作预链接镜像。
+在输出的 `Results: /work/kernel-…` 对应的 `$H3_LAB/work/kernel-…` 查看 `bootstrap.log`、`archive-1.log` 至 `archive-5.log` 和 `link.log`。首轮 `XNU_BOOTSTRAP=1` 省略外部归档，必须在 ld64 重现[基线的四个未定义符号](runs/2026-12-29-H3-4.md)，随后核对编译记录与 `link.filelist` 中的每个对象。ArmCpu 使用[玄戒公共层的私有副本及可选休眠补丁](../patches/xring-o1/01-optional-sleep.patch)。在 XNU 副本应用[三个本地补丁](../patches/xnu/)后，先复测无外部归档的 `XNU_BOOTSTRAP=1`（`bootstrap-fixed.log`）。再按 `board.toml` 顺序构建归档，执行 `XNU_BOOTSTRAP=0`。核对成品与 bootstrap 哈希不同、入口正确且 `link.map` 含实际归档成员后才算通过。全程保留示例板保护，不制作预链接镜像。
+
+另可用纯 Python 对同一次运行的产物做[独立只读核验](../tools/h3_toolchain/verify_kernel.py)。将 `stage` 设为该轮输出中 `Results:` 后的沙箱路径。
+
+```bash
+obj="$H3_LAB${stage:?}/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837"
+python3 -I "$project/tools/h3_toolchain/verify_kernel.py" "$obj/mach.development.bcm2837.unstripped"
+```
+
+[第二轮记录](runs/2026-12-29-H3-4-2.md)列出了具体修复、各阶段退出码与验证边界。
