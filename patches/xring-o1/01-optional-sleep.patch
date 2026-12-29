@@ -1,0 +1,26 @@
+Upstream: https://github.com/liang1228/UniXNU-xring-o1-common @ 42939304126d8d211d0a5f234c2f0ec7cd6487be
+Scope: jinghu only, after the 176-patch XNU tree 92d3fe2fd2d37f5e404d34058d090300fcba8cfd.
+Why: The XNU series has no platform sleep hook. A weak data import still needs a static definition. Leave sleep disabled.
+Verify: bash tools/h3_toolchain/run.sh kernel (see docs/host.md). Check the final ld64 map and undefined names.
+Retire when the selected upstream profiles supply or condition these references and the same link passes.
+--- a/drivers/ArmCpu/ArmCpu.cpp
++++ b/drivers/ArmCpu/ArmCpu.cpp
+@@ -115,5 +115,5 @@
+ static bool gSplitEoi = false;
+ static bool psciConduit (bool *hvc);
+-static void armcpuPlatformSleep (boolean_t bootCpu);
++[[maybe_unused]] static void armcpuPlatformSleep (boolean_t bootCpu);
+
+ class ArmCpu : public IOCPU {
+@@ -678,4 +678,5 @@
+     }
+     if (!IOCPU::start (provider)) { return false; }
++#if defined(XNU_HAS_PLATFORM_SLEEP_HOOK) && XNU_HAS_PLATFORM_SLEEP_HOOK
+     // Platform sleep: the hook goes in only with the switch on and a PSCI conduit to turn cores off; otherwise ml_arm_sleep keeps its
+     // own path and the system keeps its sleep-disabled default.
+@@ -689,4 +690,5 @@
+       arm64_platform_sleep_hook = &armcpuPlatformSleep;
+     }
++#endif
+   }
+   cpuName = OSSymbol::withCStringNoCopy ("ARM architectural boot CPU");

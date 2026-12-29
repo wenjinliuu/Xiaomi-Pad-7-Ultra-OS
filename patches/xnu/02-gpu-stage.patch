@@ -1,0 +1,20 @@
+Upstream: https://github.com/apple-oss-distributions/xnu @ ac9718fb1af618d5ce8678d0dc6e8a58f252216f
+Scope: jinghu only, after the 176-patch XNU tree 92d3fe2fd2d37f5e404d34058d090300fcba8cfd.
+Why: mac_vfs reads the stage without a Data mount. Keep its initial, not-ready state visible even with the producer off.
+Verify: bash tools/h3_toolchain/run.sh kernel (see docs/host.md). Check the final ld64 map and undefined names.
+Retire when the selected upstream profiles supply or condition these references and the same link passes.
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8481,4 +8481,6 @@
+ #endif
+
++/* mac_vfs also reads this when the optional Data mount is disabled. */
++volatile int native_gpu_addon_stage = 0;
+ #if defined(XNU_OWNER_DATA_MOUNT) && XNU_OWNER_DATA_MOUNT
+ #if !defined(XNU_OWNER_BOOT_MANIFEST) || !XNU_OWNER_BOOT_MANIFEST
+@@ -8508,5 +8510,4 @@
+  * pass AMFI through the loaded trust cache. */
+ extern volatile int native_bindfs_boot_mount;
+-volatile int native_gpu_addon_stage = 0;
+ volatile int native_gpu_addon_status = -1;
+ volatile int native_gpu_addon2_stage = 0;

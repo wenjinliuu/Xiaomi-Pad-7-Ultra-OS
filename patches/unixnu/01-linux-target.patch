@@ -1,0 +1,39 @@
+Subject: Honor the architecture and deployment profiles in Linux kernel builds
+Upstream: https://github.com/UniXNU/UniXNU @ ef97191f9624513d043f72de91f778d8e3f4f3d3
+Why: The driver selects arm64/iOS 17 even for arm64e and omits function pointer type discrimination.
+Verify: bash tools/h3_toolchain/run.sh kernel (H3_BASE and H3_LAB as in docs/host.md).
+Retire when upstream supports this behavior and the same offline checks pass.
+--- a/scripts/unixnu/kernel.py
++++ b/scripts/unixnu/kernel.py
+@@ -99,8 +99,8 @@
+ def linux_env(ctx):
+     """Environment of the kernel step on a Linux host, with the toolchain of scripts/linux/setup-toolchain.py.
+
+-    The xcrun shim answers every --sdk query with the fakeroot this build makes. The target is plain arm64 for
+-    iOS 17, so the clang wrapper adds only the flag that keeps C++ static destructors in __mod_term_func.
++    The xcrun shim answers every --sdk query with the fakeroot this build makes. Use the same
++    architecture and deployment as the archive builders, with the original defaults for legacy boards.
+     CCC_OVERRIDE_OPTIONS (read by the clang driver itself, so also by the archive builders that replay xnu's
+     compile records) turns off two warnings that upstream clang has and Apple clang does not; the builders compile
+     with -Werror.
+@@ -112,11 +112,17 @@
+         if not path.exists():
+             raise Error(f'{path} missing; run "sudo scripts/linux/setup-toolchain.py {toolchain}"')
+     fakeroot = ctx.tree / '.cache/fakeroot'
++    profile = version_env({}, ctx) if getattr(ctx, 'schema_version', 1) == 2 else {}
++    arch = profile.get('UNIXNU_XNU_ARCH', 'arm64')
++    ios = profile.get('UNIXNU_IOS_VERSION', '17.0')
++    flags = '-mllvm -disable-atexit-based-global-dtor-lowering'
++    if arch == 'arm64e':
++        flags = '-fptrauth-function-pointer-type-discrimination ' + flags
+     return {'PATH': os.pathsep.join([str(clt / 'bin'), str(toolchain / 'bin'), os.environ.get('PATH', '')]),
+             'LC_ALL': 'C', 'CLT_PREFIX': str(clt), 'XCTOOLCHAIN_PREFIX': str(xctoolchain),
+             'XNU_TOOLCHAIN_BIN': f'{clt / "bin"} {xctoolchain / "bin"}',
+-            'UNIXNU_SDKROOT': str(fakeroot), 'UNIXNU_SDK_VERSION': '17.0',
++            'UNIXNU_SDKROOT': str(fakeroot), 'UNIXNU_SDK_VERSION': ios,
+             'UNIXNU_PLATFORM_PATH': str(fakeroot / 'Platforms/iPhoneOS.platform'),
+-            'CROSS_CLANG': str(toolchain / 'llvm/bin/clang'), 'DARWIN_TRIPLE': 'arm64-apple-ios17.0',
+-            'CROSS_EXTRA_FLAGS': '-mllvm -disable-atexit-based-global-dtor-lowering',
++            'CROSS_CLANG': str(toolchain / 'llvm/bin/clang'), 'DARWIN_TRIPLE': f'{arch}-apple-ios{ios}',
++            'CROSS_EXTRA_FLAGS': flags,
+             'CCC_OVERRIDE_OPTIONS': '# +-Wno-missing-designated-field-initializers +-Wno-unused-but-set-global'}

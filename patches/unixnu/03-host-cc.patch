@@ -1,0 +1,16 @@
+Subject: Keep a caller-provided HOST_CC on Linux
+Upstream: https://github.com/UniXNU/UniXNU @ ef97191f9624513d043f72de91f778d8e3f4f3d3
+Why: Overwriting HOST_CC loses the non-root wrapper for private libbsd and uuid headers and libraries.
+Verify: bash tools/h3_toolchain/run.sh kernel (H3_BASE and H3_LAB as in docs/host.md).
+Retire when upstream supports this behavior and the same offline checks pass.
+--- a/scripts/build-xnu-4k-baseline.sh
++++ b/scripts/build-xnu-4k-baseline.sh
+@@ -70,7 +70,7 @@
+ XNU_HOST_MAKE_ARGS=()
+ if [ "$(uname -s)" = Linux ]; then
+   python3 scripts/linux/prepare-xnu.py source
+-  export PLATFORM=iPhoneOS HOST_CC="$CLT_PREFIX/bin/xnu-host-cc" MIGCOM="$CLT_PREFIX/libexec/migcom"
++  export PLATFORM=iPhoneOS HOST_CC="${HOST_CC:-$CLT_PREFIX/bin/xnu-host-cc}" MIGCOM="$CLT_PREFIX/libexec/migcom"
+   XNU_HOST_MAKE_ARGS=(TIGHTBEAMC=tightbeamc-not-supported BUILD_DSYM=0
+     MEMORY_SIZE="$(( $(getconf _PHYS_PAGES) * $(getconf PAGE_SIZE) ))"
+     SYSCTL_HW_PHYSICALCPU="$(nproc)" SYSCTL_HW_LOGICALCPU="$(nproc)"
